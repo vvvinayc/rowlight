@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.15.2. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.15.3. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -29,7 +29,7 @@ Press **F1** in the app at any time for the full keyboard shortcut list with sho
 ## 1. Install and update
 
 - **Install:** run `Rowlight-Setup-x.y.z.exe` from the GitHub release page. The installer isn't code-signed yet, so Windows SmartScreen may warn: click **More info → Run anyway**.
-- **Automatic updates:** Rowlight checks GitHub for a new version when it starts. A bar appears when an update is ready; restart to install it.
+- **Automatic updates:** Rowlight checks GitHub for a new version when it starts, every hour, when you come back to its window and after the PC wakes up. The new version downloads in the background; a bar appears with **Restart & update**, or it installs the next time you close Rowlight.
 - **Check now:** **Settings → Updates → Check for updates now**. An older version updates straight to the latest one; it doesn't install every version in between.
 - Updates keep your connections, settings, history and saved queries.
 
