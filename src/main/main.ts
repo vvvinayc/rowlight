@@ -243,6 +243,7 @@ function registerIpc() {
     return target;
   });
   handle('clipboard:write', (text: string) => clipboard.writeText(String(text)));
+  handle('clipboard:read', () => clipboard.readText());
 
   handle('history:get', (id: string) => store.getHistory(id));
   handle('private:load', () => ({ data: store.getPrivateAll(), encrypted: store.privateEncrypted() }));

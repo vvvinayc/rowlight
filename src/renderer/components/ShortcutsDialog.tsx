@@ -37,7 +37,7 @@ const GROUPS: { title: string; items: [keys: string, what: string, how?: string]
     title: 'Suggestions',
     items: [
       ['Ctrl+Space', 'Show suggestions (tables, columns, joins, functions, snippets)', "After FROM: tables; after \"la.\": columns; after JOIN \u2026 ON: join conditions. Type sel, cnt or dup and press Tab for a ready query."],
-      ['FROM / JOIN + database.', 'Tables of any database: type encoredb. (or part of a table name, e.g. loan_od)', "Database names are suggested too; picking one inserts encoredb. and lists its tables. Tables of other databases appear as encoredb.loan l, after the selected database's own tables."],
+      ['FROM + part of a database name, Tab', 'Database first, then its tables', "Type from enc: encoredb is suggested; Tab inserts encoredb. and lists its tables; type a few letters and Tab again (encoredb.npa_transactions nt). Works for any database, whichever is selected in the DB list. Part of a table name (from npa_tr) also finds tables in other databases."],
       ['FROM / JOIN + table', 'The table comes with the alias you usually use for it (e.g. loan_accounts la)', "Rowlight learns your aliases from the queries you run; the suggestion says \"alias la (yours)\". New tables get an alias from their name."],
       ['Tab / Enter', 'Accept the highlighted suggestion'],
       ['Esc', 'Close the suggestion list'],
@@ -101,6 +101,7 @@ const GROUPS: { title: string; items: [keys: string, what: string, how?: string]
       ['Home / End', 'First / last column'],
       ['Ctrl+Home / Ctrl+End', 'First / last cell (End of a limited result loads more rows)'],
       ['Ctrl+A', 'Select all cells'],
+      ['Ctrl+V', 'Paste into the selected cells (editable results)', "No need to open the cell first. One value goes into every selected cell; a block copied from Excel or the grid fills from the top-left selected cell. NULL pastes NULL. Nothing is written until you click Save."],
       ['Ctrl+C', 'Copy the selected cells (paste into Excel)', "Cells are copied tab-separated, so they paste into Excel columns. Generate SQL\u2026 gives the rows as INSERT / UPDATE / DELETE."],
       ['Ctrl+Shift+C', 'Copy with column headers'],
       ['F2 / Enter / typing', 'Edit the cell (editable results only)', "Works when the result comes from one table with a primary key and read-only is off. Changes are only saved when you click Save."],

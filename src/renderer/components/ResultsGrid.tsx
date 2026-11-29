@@ -307,6 +307,39 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
     onStatus?.(n ? `Set ${n} cell(s) to NULL` : 'Selected cells are not editable');
   }
 
+  /**
+   * Ctrl+V on selected cells (like Excel), without opening a cell first. One value: into every selected cell.
+   * A block (tabs / lines, e.g. from Excel or this grid): from the top-left selected cell, across and down.
+   * Only marks the cells as changed; nothing is written until Save. "NULL" pastes NULL.
+   */
+  async function pasteCells() {
+    if (!edit) { onStatus?.('This result cannot be edited, so nothing was pasted (it must come from one table with a primary key).'); return; }
+    if (!canEdit) { onStatus?.('Read-only: turn on "Writes allowed" to paste into cells.'); return; }
+    if (!sel || !view.length) { onStatus?.('Select a cell first, then Ctrl+V'); return; }
+    let text: string;
+    try { text = await unwrap(api.readText()); } catch { onStatus?.('Could not read the clipboard'); return; }
+    text = text.replace(/\r\n/g, '\n').replace(/\n$/, '');
+    if (!text && text !== '') return;
+    const block = text.split('\n').map((line) => line.split('\t'));
+    const value = (s: string) => (s === 'NULL' ? null : s);
+    let done = 0, skipped = 0;
+    if (block.length === 1 && block[0].length === 1) {
+      for (let vr = sel.r1; vr <= sel.r2; vr++) for (let c = sel.c1; c <= sel.c2; c++) {
+        if (canEditCell(vr, c)) { edit.setCell(view[vr], c, value(block[0][0])); done++; } else skipped++;
+      }
+    } else {
+      block.forEach((cells, i) => cells.forEach((v, j) => {
+        const vr = sel.r1 + i, c = sel.c1 + j;
+        if (vr >= view.length || c >= columns.length) { skipped++; return; }
+        if (canEditCell(vr, c)) { edit.setCell(view[vr], c, value(v)); done++; } else skipped++;
+      }));
+      const last = { r: Math.min(view.length - 1, sel.r1 + block.length - 1), c: Math.min(columns.length - 1, sel.c1 + Math.max(...block.map((b) => b.length)) - 1) };
+      setAnchor({ r: sel.r1, c: sel.c1 });
+      setFocus(last);
+    }
+    onStatus?.(`Pasted into ${done} cell${done === 1 ? '' : 's'}${skipped ? ` (${skipped} skipped: not editable or outside the grid)` : ''}. Click Save to write the changes.`);
+  }
+
   function deleteRows() {
     const rs = selectedRows();
     if (!rs.length) { onStatus?.('Select a row first'); return; }
@@ -352,6 +385,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
     if ((e.target as HTMLElement).tagName === 'INPUT') return;
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && e.key.toLowerCase() === 'c') { e.preventDefault(); copy(e.shiftKey); return; }
+    if (ctrl && e.key.toLowerCase() === 'v' && !e.shiftKey) { e.preventDefault(); pasteCells(); return; }
     if (ctrl && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       if (view.length && columns.length) { setAnchor({ r: 0, c: 0 }); setFocus({ r: view.length - 1, c: columns.length - 1 }); }

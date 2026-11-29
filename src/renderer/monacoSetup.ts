@@ -163,7 +163,9 @@ const provider: monaco.languages.CompletionItemProvider = {
             kind: t.kind === 'view' ? K.Interface : K.Struct,
             detail: (t.kind === 'view' ? 'view' : 'table') + ' · alias ' + alias + (mine ? ' (yours)' : '') + (n ? ` · used ${n}×` : '') + (t.rows ? ` · ~${t.rows.toLocaleString()} rows` : ''),
             insertText: label + ' ' + alias,
-            filterText: label === t.name ? t.name : label + ' ' + t.name,
+            // Matched by the TABLE name only: typing "enc" finds the database encoredb (step 1), not every
+            // "encoredb.*" table; "npa_tr" still finds encoredb.npa_transactions.
+            filterText: t.name,
             range,
             sortText: group + tableRank(d, t.name) + label,
           };
@@ -178,9 +180,9 @@ const provider: monaco.languages.CompletionItemProvider = {
           if (d === db || SYSTEM.has(d.toLowerCase())) continue;
           for (const t of metaCache.peekTables(ctx.connectionId, d) ?? []) suggestions.push(tableItem(d, t, d + '.' + t.name, '1'));
         }
-        // Database names: picking one inserts "db." and opens its table list at once.
-        for (const d of dbs) suggestions.push({ label: { label: d, description: 'database' }, kind: K.Module, detail: 'database · then its tables', insertText: d + '.', range,
-          sortText: (d === db ? '2' : '1') + d, command: { id: 'editor.action.triggerSuggest', title: 'tables' } });
+        // Database names first: Tab inserts "db." and the list switches to that database's tables (step 2).
+        for (const d of dbs) suggestions.push({ label: { label: d, description: 'database' }, kind: K.Module, detail: 'database · Tab, then pick a table', insertText: d + '.', range,
+          filterText: d, sortText: '00' + d, preselect: false, command: { id: 'editor.action.triggerSuggest', title: 'tables' } });
         if (on.snippets) pushSnippets(suggestions, ctx.type, 'from', range, SNIPPET);
         return { suggestions };
       }

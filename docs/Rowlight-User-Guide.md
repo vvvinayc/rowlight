@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.15.3. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.15.4. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -94,7 +94,8 @@ Suggestions work offline (no AI) and appear as you type, or with **Ctrl+Space**.
 
 - **Tables after FROM / JOIN:** inserted with an alias (`loan_accounts la`).
   - **Your own aliases:** Rowlight learns the alias you write for each table from the queries you run and suggests it: *alias lac (yours)*.
-  - **Other databases:** tables of every database are suggested, fully named (`encoredb.loan l`, `bi.report_master rm`), after the selected database's own tables. Database names are suggested too; picking one inserts `encoredb.` and lists its tables.
+  - **Other databases, database first:** type the start of a database name (`from enc`) and the database is suggested; **Tab** inserts `encoredb.` and the list switches to its tables; type a few letters and **Tab** again (`encoredb.npa_transactions nt`). This works for any database, whichever one is selected in the DB list.
+  - Typing part of a **table** name also finds tables in other databases (`from npa_tr` → `encoredb.npa_transactions nt`).
 - **Columns after `alias.`:** the columns of that table, most used first.
 - **Clause-aware:** different suggestions after `SELECT`, `WHERE`, `GROUP BY` ("all non-aggregated columns"), `ORDER BY` (your `SELECT` aliases), `SET`.
 - **JOIN … ON:** join conditions you wrote before (`la.id = lads.loan_id · you used this 12×`), foreign keys, and naming conventions.
@@ -165,6 +166,7 @@ Write `where loan_id = :loan` and run. A box asks for `:loan` and shows exactly 
 | Select a whole row | Click its **row number** (Shift+Click or drag for several) |
 | Select everything | Click **#** (top left) or Ctrl+A |
 | Copy | **Ctrl+C** (paste into Excel); **Ctrl+Shift+C** with column names |
+| Paste into cells | **Ctrl+V** on selected cells (editable results, see Editing data) |
 | See the full value | Double-click a cell |
 
 **Filtering and sorting**
@@ -196,6 +198,11 @@ Write `where loan_id = :loan` and run. A box asks for `:loan` and shows exactly 
 Results from one table with a primary key are editable when the connection is **not** read-only:
 
 - **F2**, Enter or just typing edits a cell; **Delete** sets NULL; **Esc** cancels.
+- **Ctrl+V** pastes without opening the cell, like Excel:
+  - one value goes into every selected cell (select several to fill them all);
+  - a block copied from Excel or the grid (tabs and lines) fills from the top-left selected cell, across and down;
+  - `NULL` pastes NULL;
+  - cells that can't be edited are skipped, and the status bar says how many.
 - **+ Row** adds a row, **− Delete row** marks rows for deletion, **⧉ Duplicate** copies selected rows as new rows (primary key left empty).
 - Changes are only written when you click **Save** (in one transaction); the grid then reloads from the database.
 - **Read-only** connections show the data but block all changes.

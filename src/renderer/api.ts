@@ -80,6 +80,7 @@ interface Api {
   private: { load(): P<{ data: Record<string, string>; encrypted: boolean }>; set(key: string, value: string | null): P<void> };
   settings: { get(): P<Settings>; save(s: Settings): P<Settings> };
   copyText(text: string): P<void>;
+  readText(): P<string>;
   logError?(text: string): P<void>;
   zoom(what: 'in' | 'out' | 'reset'): P<void>;
   appVersion(): P<string>;
