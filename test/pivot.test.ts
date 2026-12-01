@@ -49,3 +49,16 @@ test('GROUP BY SQL with several fields', () => {
   assert.match(sql, /SUM\(CASE WHEN p\.`status` = 'OK' THEN p\.`balance` END\) AS `OK · Sum of balance`/);
   assert.match(sql, /GROUP BY p\.`state`, p\.`bank`/);
 });
+
+test('each cell knows the rows behind it; filters before pivoting', async () => {
+  const { applyPivotFilters, distinctValues } = await import('../src/shared/pivot');
+  const r = pivot(COLS, DATA, { rows: [1, 2], cols: [3], values: [{ agg: 'count', field: 0 }] });
+  // row 0: ACTIVE / Haryana; its sub-total row; grand total row
+  assert.deepEqual(r.rowKeys[0], ['ACTIVE', 'Haryana']);
+  assert.deepEqual(r.rowKeys[r.totalRows[0]], ['ACTIVE']);
+  assert.deepEqual(r.rowKeys[r.rowKeys.length - 1], []);
+  assert.deepEqual(r.colKeys, [null, null, ['FAIL'], ['OK'], []]);
+  const f = applyPivotFilters(DATA, [{ field: 1, values: ['INACTIVE', null] }]);
+  assert.equal(f.length, 4);
+  assert.deepEqual(distinctValues(DATA, 2), [{ value: 'Dhanei', count: 2 }, { value: 'IRCS', count: 2 }, { value: 'Haryana', count: 1 }]);
+});

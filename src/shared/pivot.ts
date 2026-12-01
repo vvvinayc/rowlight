@@ -24,6 +24,27 @@ export interface PivotResult {
   truncatedColumns: boolean;
   /** The column-field value combinations shown, e.g. [['FIXED_EMI','OK'], …] (for the SQL version). */
   colValues: string[][];
+  /** Per output row: the values of the row fields it stands for (leaf: all, sub-total: the first ones, total: none). */
+  rowKeys: (string | null)[][];
+  /** Per output column: null for the row-field columns, else the column-field values it stands for ([] = all). */
+  colKeys: ((string | null)[] | null)[];
+}
+
+/** A filter on the rows before pivoting: keep rows whose field value is one of `values` (null = NULL). */
+export interface PivotFilter { field: number; values: (string | null)[] }
+
+export function applyPivotFilters(data: unknown[][], filters: PivotFilter[]): unknown[][] {
+  const active = filters.filter((f) => f.values.length);
+  if (!active.length) return data;
+  const sets = active.map((f) => ({ field: f.field, set: new Set(f.values.map((v) => (v === null ? NULLK : v))) }));
+  return data.filter((r) => sets.every((f) => f.set.has(key(r[f.field]))));
+}
+
+/** Distinct values of a field with how many rows have each, most common first (for the filter checklist). */
+export function distinctValues(data: unknown[][], field: number, max = 500): { value: string | null; count: number }[] {
+  const m = new Map<string, number>();
+  for (const r of data) { const k = key(r[field]); m.set(k, (m.get(k) ?? 0) + 1); }
+  return [...m.entries()].sort((a, b) => b[1] - a[1] || cmp(a[0], b[0])).slice(0, max).map(([k, count]) => ({ value: k === NULLK ? null : k, count }));
 }
 
 export const MAX_PIVOT_COLS = 60;
@@ -140,13 +161,17 @@ export function pivot(columns: string[], data: unknown[][], spec: PivotSpec): Pi
   });
   const out: PivotCell[][] = [];
   const totalRows: number[] = [];
+  const rowKeys: (string | null)[][] = [];
+  const raw = (k: string) => (k === NULLK ? null : k);
   const subtotal = (l: number, ks: string[]) => {
     const b = prefix.get(l + ':' + ks.slice(0, l).join('\u0001'));
     if (!b) return;
     totalRows.push(out.length);
+    rowKeys.push(ks.slice(0, l).map(raw));
     out.push(line([...ks.slice(0, l - 1).map(show), `${show(ks[l - 1])} Total`, ...Array(levels - l).fill('')], b));
   };
   sorted.forEach((g, i) => {
+    rowKeys.push(g.vals.map(raw));
     out.push(line(g.vals.map((k) => (k === NULLK ? null : k)), g.b));
     const next = sorted[i + 1];
     // Close the levels whose value changes after this row (deepest first), like Excel sub-totals.
@@ -157,9 +182,14 @@ export function pivot(columns: string[], data: unknown[][], spec: PivotSpec): Pi
   });
   if (sorted.length > 1 || levels === 0) {
     totalRows.push(out.length);
+    rowKeys.push([]);
     out.push(line(levels ? ['Total', ...Array(levels - 1).fill('')] : [], grand));
   }
-  return { columns: outCols, rows: out, totalRows, truncatedColumns, colValues: shown.map((ck) => ck.split('').map(show)) };
+  const outColKeys: ((string | null)[] | null)[] = [
+    ...spec.rows.map(() => null),
+    ...(hasCols ? [...shown.flatMap((ck) => values.map(() => ck.split('').map(raw))), ...values.map(() => [])] : values.map(() => [])),
+  ];
+  return { columns: outCols, rows: out, totalRows, truncatedColumns, colValues: shown.map((ck) => ck.split('').map(show)), rowKeys, colKeys: outColKeys };
 }
 
 /** Columns that hold numbers (for Sum / Avg / Min / Max), ids last. */

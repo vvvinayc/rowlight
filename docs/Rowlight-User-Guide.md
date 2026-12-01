@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.17.0. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.17.1. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -218,13 +218,15 @@ Write `where loan_id = :loan` and run. A box asks for `:loan` and shows exactly 
 **Totals bar:** select several cells and the bar below the grid shows **Count, Sum, Avg, Min, Max**, like Excel (also for decimals stored as text). Click a number to copy it.
 
 **Pivot (⊞ Pivot):** like an Excel pivot table, without leaving Rowlight.
+- **Filters:** **+ add filter**, pick a field, and tick the values to include (with how many rows each has, a search box, Select all / Clear). For example `status: COMPLETED, FAILED`. Nothing ticked means no filter. The note says *Pivot of 338 of 450 rows*.
 - **Rows:** one or more fields, e.g. `user_state`, then `bank_name`, then `branch_name`. Each extra field is a level, with a **sub-total** after each group (`INACTIVE Total`) and a grand **Total**.
 - **Columns:** none, one or more fields. Their value combinations become columns, e.g. `FIXED_EMI · COMPLETED`.
 - **Values:** one or more, side by side, e.g. **Count** and **Sum of principal_balance**. Sum / Average / Min / Max offer only number columns (ids last).
 - Fields show as chips: **×** removes one, **+ add** adds one.
 - The pivot is a normal grid: copy, export, filter.
 - It uses the rows shown (after filters). If the result was limited, the note says so: **Load all rows**, or **Open as SQL** for the same pivot as a `GROUP BY` query on the whole table.
-- **✕ Rows view** goes back.
+- **Double-click any number** to see the rows behind it. The rows view opens filtered to that group (e.g. *status = COMPLETED, schedule_impact_type = FIXED_TENURE · 75 rows*), with **⊞ Back to pivot** and **Show all rows**.
+- **Your setup is remembered:** **✕ Rows view** and back, Back to pivot, or running the same query again all keep the fields and filters.
 
 **Export:** **Export CSV** / **Export Excel** saves the shown rows (after filters and sort). With a row limit, load all rows first.
 

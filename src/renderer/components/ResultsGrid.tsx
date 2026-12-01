@@ -7,7 +7,7 @@ import { api, errorText, unwrap } from '../api';
 import type { GridEditApi, SqlKind } from './useRowEdits';
 import type { ChangeSet } from '../../shared/types';
 import { jsonError, jsonTopLevel, looksLikeJson, prettyJson } from '../../shared/jsonFormat';
-import { PivotPanel } from './PivotPanel';
+import { PivotPanel, type DrillCondition, type PivotState } from './PivotPanel';
 
 const ROW_H = 24;
 const ROWNUM_W = 56;
@@ -41,6 +41,8 @@ interface Props {
   pivot?: boolean;
   /** Turns a change set into readable SQL (no execution). Present when the result maps to one table. */
   onPreviewSql?(cs: ChangeSet): Promise<string[]>;
+  /** Double-click on a cell (row index into `rows`, column index); return true when handled (no value viewer). */
+  onCellDoubleClick?(row: number, col: number): boolean;
   /** Opens generated SQL in a new query tab. */
   onOpenSql?(sql: string): void;
 }
@@ -142,14 +144,20 @@ interface InnerProps extends Props {
   onToggleJson(c: number): void;
 }
 
-function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdit, editNote, hasMore, loadingMore, pageSize, onLoadMore, onLoadAll, sql, dialect, pivot = true, onPreviewSql, onOpenSql, getCell, jsonCols, expanded, baseIndex, onToggleJson }: InnerProps) {
+function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdit, editNote, hasMore, loadingMore, pageSize, onLoadMore, onLoadAll, sql, dialect, pivot = true, onPreviewSql, onOpenSql, onCellDoubleClick, getCell, jsonCols, expanded, baseIndex, onToggleJson }: InnerProps) {
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null);
   const [filters, setFilters] = useState<string[]>(() => columns.map(() => ''));
   const [quick, setQuick] = useState('');
   /** Right-click → Filter = value / Exclude value (exact match, NULL included). */
-  const [valueFilters, setValueFilters] = useState<{ c: number; value: string | null; neg: boolean }[]>([]);
+  /** Right-click → Filter / Exclude (one value), or the rows behind a pivot cell (one or more values per column). */
+  const [valueFilters, setValueFilters] = useState<{ c: number; value: string | null; neg: boolean; values?: (string | null)[] }[]>([]);
   const [menu, setMenu] = useState<{ x: number; y: number; r: number; c: number } | null>(null);
   const [pivotOpen, setPivotOpen] = useState(false);
+  // The pivot setup lives here, so "Rows view" and back (or running the query again) keeps it.
+  const [pivotState, setPivotState] = useState<PivotState>({ spec: null, filters: [] });
+  /** Showing the rows behind a pivot cell: what they are (for the bar with "Back to pivot"). */
+  const [drill, setDrill] = useState<string | null>(null);
+  const colsKey = useRef(columns.join('\u0001'));
   const val = (r: number, c: number) => (getCell ? getCell(r, c) : edit ? edit.value(r, c) : rows[r][c]);
   const [widths, setWidths] = useState<number[]>(() => initialWidths(columns, rows.length, val));
   const [anchor, setAnchor] = useState<Cell | null>(null);
@@ -171,6 +179,10 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
     setQuick('');
     setValueFilters([]);
     setMenu(null);
+    setDrill(null);
+    // Same columns (the same query run again): keep the pivot setup; other columns: start fresh.
+    const k = columns.join('\u0001');
+    if (k !== colsKey.current) { colsKey.current = k; setPivotState({ spec: null, filters: [] }); setPivotOpen(false); }
     setWidths(initialWidths(columns, rows.length, val));
     setAnchor(null);
     setFocus(null);
@@ -200,7 +212,9 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
       if (ok && q) ok = columns.some((_, c) => display(val(r, c)).toLowerCase().includes(q));
       if (ok) for (const f of valueFilters) {
         const v = val(r, f.c);
-        const same = f.value === null ? v === null || v === undefined : v !== null && v !== undefined && display(v) === f.value;
+        const same = f.values
+          ? f.values.includes(v === null || v === undefined ? null : display(v))
+          : f.value === null ? v === null || v === undefined : v !== null && v !== undefined && display(v) === f.value;
         if (same === f.neg) { ok = false; break; }
       }
       if (ok) idx.push(r);
@@ -482,12 +496,14 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
         )}
         {valueFilters.map((f, i) => (
           <span key={i} className={'value-chip' + (f.neg ? ' neg' : '')} title="Right-click a cell to add more">
-            {columns[f.c]} {f.neg ? (f.value === null ? 'is not NULL' : '≠') : (f.value === null ? 'is NULL' : '=')} {f.value === null ? '' : f.value.length > 24 ? f.value.slice(0, 24) + '…' : f.value}
+            {f.values && f.values.length > 1
+              ? <>{columns[f.c]} in ({f.values.length} values)</>
+              : <>{columns[f.c]} {f.neg ? (f.value === null ? 'is not NULL' : '≠') : (f.value === null ? 'is NULL' : '=')} {f.value === null ? '' : f.value.length > 24 ? f.value.slice(0, 24) + '…' : f.value}</>}
             <button title="Remove this filter" onClick={() => setValueFilters((v) => v.filter((_, j) => j !== i))}>×</button>
           </span>
         ))}
         {(filtered || sort) && (
-          <button className="link" onClick={() => { setFilters(columns.map(() => '')); setQuick(''); setSort(null); setValueFilters([]); }}>Clear filters/sort</button>
+          <button className="link" onClick={() => { setFilters(columns.map(() => '')); setQuick(''); setSort(null); setValueFilters([]); setDrill(null); }}>Clear filters/sort</button>
         )}
         {editable && (
           <>
@@ -507,7 +523,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
             <option value="delete">DELETE statements</option>
           </select>
         )}
-        {pivot && <button className={pivotOpen ? 'active' : ''} onClick={() => setPivotOpen((v) => !v)} title="Pivot (like Excel): count / sum by status, type… of the rows shown">⊞ Pivot</button>}
+        {pivot && <button className={pivotOpen ? 'active' : ''} onClick={() => { if (!pivotOpen && drill) { setValueFilters([]); setDrill(null); } setPivotOpen((v) => !v); }} title="Pivot (like Excel): count / sum by status, type… of the rows shown">⊞ Pivot</button>}
         <span className="spacer" />
         {editNote && (editable || editNote.startsWith('✎')
           ? <span className={'edit-note small' + (editable ? ' on' : '')} title={editNote}>{editNote}</span>
@@ -517,7 +533,22 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
       </div>
       {pivotOpen && (
         <PivotPanel columns={columns} data={pivotData} limited={!!hasMore} loading={loadingMore}
+          state={pivotState} onState={setPivotState}
+          onDrill={(conds: DrillCondition[], desc: string) => {
+            setValueFilters(conds.map((d) => ({ c: d.c, value: d.values.length === 1 ? d.values[0] : null, values: d.values, neg: false })));
+            setDrill(desc);
+            setPivotOpen(false);
+            onStatus?.('Rows behind the pivot cell: ' + desc);
+          }}
           onLoadAll={onLoadAll} sql={sql} dialect={dialect} onStatus={onStatus} onOpenSql={onOpenSql} onClose={() => setPivotOpen(false)} />
+      )}
+      {!pivotOpen && drill && (
+        <div className="drill-bar">
+          <span>Rows behind the pivot cell: <b>{drill}</b> · {view.length.toLocaleString()} row{view.length === 1 ? '' : 's'}</span>
+          <span className="spacer" />
+          <button className="primary" onClick={() => { setValueFilters([]); setDrill(null); setPivotOpen(true); }}>⊞ Back to pivot</button>
+          <button onClick={() => { setValueFilters([]); setDrill(null); }}>Show all rows</button>
+        </div>
       )}
       <div className="grid-scroll" ref={scrollRef} tabIndex={0} onKeyDown={onKeyDown}
         onScroll={(e) => {
@@ -618,7 +649,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
                           window.addEventListener('mouseup', up);
                         }}
                         onMouseEnter={() => { if (dragging.current) setFocus({ r, c }); }}
-                        onDoubleClick={() => { if (!beginEdit(r, c)) setViewer({ col: columns[c], value: text }); }}
+                        onDoubleClick={() => { if (onCellDoubleClick?.(rowIdx, c)) return; if (!beginEdit(r, c)) setViewer({ col: columns[c], value: text }); }}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           if (!isSel(r, c)) { setAnchor({ r, c }); setFocus({ r, c }); }
