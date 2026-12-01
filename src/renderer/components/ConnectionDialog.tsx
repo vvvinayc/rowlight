@@ -8,6 +8,8 @@ import { api, ApiError, errorText, unwrap } from '../api';
 
 interface Props {
   initial?: ConnectionConfig;
+  /** New connection started from a folder ("New connection here"). */
+  defaultFolder?: string;
   /** Saved SSH profiles (bastions shared by many connections). */
   profiles: SshProfile[];
   /** All saved connections, for "Compare with". */
@@ -28,13 +30,13 @@ function blank(def?: SshProfile): ConnectionConfig {
   };
 }
 
-export function ConnectionDialog({ initial, profiles, connections = [], onManageProfiles, onProfilesChanged, onClose, onSaved }: Props) {
-  const [c, setC] = useState<ConnectionConfig>(() => (initial ? structuredClone(initial) : blank(profiles.find((p) => p.isDefault))));
+export function ConnectionDialog({ initial, defaultFolder, profiles, connections = [], onManageProfiles, onProfilesChanged, onClose, onSaved }: Props) {
+  const [c, setC] = useState<ConnectionConfig>(() => (initial ? structuredClone(initial) : { ...blank(profiles.find((p) => p.isDefault)), ...(defaultFolder ? { folder: defaultFolder } : {}) }));
   const profile = c.ssh.enabled && c.ssh.profileId ? profiles.find((p) => p.id === c.ssh.profileId) : undefined;
   const [secrets, setSecrets] = useState<Secrets>({});
   const [readOnlyTouched, setReadOnlyTouched] = useState(!!initial);
   // New connection: the folder follows the name ("KGFS LP Production" → "KGFS / LP") until the user types one.
-  const [folderTouched, setFolderTouched] = useState(!!initial?.folder);
+  const [folderTouched, setFolderTouched] = useState(!!initial?.folder || !!defaultFolder);
   const otherNames = connections.filter((x) => x.id !== initial?.id).map((x) => x.name);
   const [status, setStatus] = useState<{ kind: 'ok' | 'err' | 'busy'; text: string } | null>(null);
 

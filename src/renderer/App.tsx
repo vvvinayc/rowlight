@@ -52,6 +52,7 @@ export function App() {
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [editing, setEditing] = useState<ConnectionConfig | 'new' | null>(null);
+  const [newFolder, setNewFolder] = useState<string | undefined>(undefined);
   const [pwPrompt, setPwPrompt] = useState<{ conn: ConnectionConfig; needs: PromptNeeds; quiet?: boolean } | null>(null);
   const [profiles, setProfiles] = useState<SshProfile[]>([]);
   const [profilesDialog, setProfilesDialog] = useState<{ selectId?: string } | null>(null);
@@ -403,7 +404,7 @@ export function App() {
           onSelect={selectConnection}
           onConnect={(id) => connect(id)}
           onDisconnect={disconnect}
-          onNew={() => setEditing('new')}
+          onNew={(folder) => { setNewFolder(folder); setEditing('new'); }}
           onExport={() => setShowExport(true)}
           onImport={async () => {
             try {
@@ -505,6 +506,7 @@ export function App() {
       {editing && (
         <ConnectionDialog
           initial={editing === 'new' ? undefined : editing}
+          defaultFolder={editing === 'new' ? newFolder : undefined}
           profiles={profiles}
           connections={connections}
           onManageProfiles={(selectId) => setProfilesDialog({ selectId })}

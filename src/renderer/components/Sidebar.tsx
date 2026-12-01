@@ -16,7 +16,8 @@ interface Props {
   onSelect(id: string): void;
   onConnect(id: string): void;
   onDisconnect(id: string): void;
-  onNew(): void;
+  /** New connection; with a folder when started from a folder ("New connection here"). */
+  onNew(folder?: string): void;
   onImport(): void;
   onExport(): void;
   onEdit(c: ConnectionConfig): void;
@@ -48,7 +49,21 @@ export function Sidebar(p: Props) {
   });
   const [folderMenu, setFolderMenu] = useState<{ x: number; y: number; conn?: ConnectionConfig; folder?: string } | null>(null);
   const [folderAsk, setFolderAsk] = useState<{ title: string; value: string; onOk(v: string): void } | null>(null);
-  const allFolders = [...new Set(p.connections.map((c) => (c.folder ?? '').trim()).filter(Boolean))].sort();
+  // Folders made with "+ Folder" before any connection is in them (kept on this PC until a connection moves in).
+  const [emptyFolders, setEmptyFolders] = useState<string[]>(() => {
+    try { const v = JSON.parse(localStorage.getItem('rowlight.emptyFolders') ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+  });
+  const saveEmpty = (list: string[]) => { setEmptyFolders(list); try { localStorage.setItem('rowlight.emptyFolders', JSON.stringify(list)); } catch { /* ignore */ } };
+  const norm = (f: string) => f.split('/').map((x) => x.trim()).filter(Boolean).join(' / ');
+  const usedFolders = new Set(p.connections.map((c) => norm(c.folder ?? '')));
+  const liveEmpty = emptyFolders.filter((f) => !usedFolders.has(f) && ![...usedFolders].some((u) => u.startsWith(f + ' /')));
+  const allFolders = [...new Set([...usedFolders, ...liveEmpty].filter(Boolean))].sort();
+  const addFolder = (f: string) => { const n = norm(f); if (n && !allFolders.includes(n)) saveEmpty([...liveEmpty, n]); };
+  const [dragOver, setDragOver] = useState<string | null>(null);
+  const moveTo = (folder: string, connId: string) => {
+    const c = p.connections.find((x) => x.id === connId);
+    if (c && norm(c.folder ?? '') !== folder) p.onSetFolder(c, folder);
+  };
   useEffect(() => subscribe(rerender), []);
 
   const q = search.trim().toLowerCase();
@@ -101,7 +116,8 @@ export function Sidebar(p: Props) {
         <span className="spacer" />
         <button title="Import connections from a file" onClick={p.onImport}>Import</button>
         <button title="Export connections to a file" onClick={p.onExport} disabled={!p.connections.length}>Export</button>
-        <button title="New connection" onClick={p.onNew}>+ New</button>
+        <button title="New folder (client, or Client / Product)" onClick={() => setFolderAsk({ title: 'New folder', value: '', onOk: addFolder })}>📁+</button>
+        <button title="New connection" onClick={() => p.onNew()}>+ New</button>
       </div>
       <input className="sidebar-search" placeholder="Search tables in all databases…" value={search} onChange={(e) => setSearch(e.target.value)} />
       <div className="tree">
@@ -116,18 +132,26 @@ export function Sidebar(p: Props) {
             if (!t.has(sub)) t.set(sub, []);
             t.get(sub)!.push(c);
           }
+          for (const f of liveEmpty) {
+            const [top, sub] = splitFolder(f);
+            if (!tree.has(top)) tree.set(top, new Map());
+            if (!tree.get(top)!.has(sub)) tree.get(top)!.set(sub, []);
+          }
           const byEnv = (a: ConnectionConfig, b: ConnectionConfig) => envRank(a.name) - envRank(b.name) || a.name.localeCompare(b.name);
           const head = (key: string, label: string, list: ConnectionConfig[], indent: number, folderPath: string) => {
             const on = list.filter((c) => p.sessions[c.id]).length;
             return (
-              <div key={'f:' + key} className="node folder" style={{ paddingLeft: 6 + indent }}
+              <div key={'f:' + key} className={'node folder' + (dragOver === folderPath ? ' drop' : '')} style={{ paddingLeft: 6 + indent }}
                 onClick={() => toggleFolder(key)}
                 onContextMenu={(e) => { e.preventDefault(); setFolderMenu({ x: e.clientX, y: e.clientY, folder: folderPath }); }}
-                title="Click: open / close · Right-click: rename">
+                onDragOver={(e) => { if (e.dataTransfer.types.includes('text/rowlight-conn')) { e.preventDefault(); setDragOver(folderPath); } }}
+                onDragLeave={() => setDragOver((d) => (d === folderPath ? null : d))}
+                onDrop={(e) => { e.preventDefault(); setDragOver(null); const id = e.dataTransfer.getData('text/rowlight-conn'); if (id) moveTo(folderPath, id); }}
+                title="Click: open / close · Drop a connection here to move it · Right-click: more">
                 <span className="twisty">{collapsed.has(key) ? '▸' : '▾'}</span>
                 <span className="icon">📁</span>
                 <span className="label">{label}</span>
-                <span className="muted small">{on ? `${on} connected · ` : ''}{list.length}</span>
+                <span className="muted small">{on ? `${on} connected · ` : ''}{list.length || 'empty'}</span>
               </div>
             );
           };
@@ -141,8 +165,10 @@ export function Sidebar(p: Props) {
               const key = 'F:' + top + ' / ' + sub;
               out.push(head(key, sub, subs.get(sub)!, 14, top + ' / ' + sub));
               if (!collapsed.has(key)) out.push(...[...subs.get(sub)!].sort(byEnv).map((c) => renderConn(c, 24)));
+              if (!collapsed.has(key) && !subs.get(sub)!.length) out.push(<div key={'e:' + key} className="node muted small folder-empty" style={{ paddingLeft: 46 }}>Drag a connection here</div>);
             }
             out.push(...[...(subs.get('') ?? [])].sort(byEnv).map((c) => renderConn(c, 12)));
+            if (!all.length) out.push(<div key={'e:' + top} className="node muted small folder-empty" style={{ paddingLeft: 32 }}>Drag a connection here, or right-click → New connection here</div>);
           }
           return out;
         })()}
@@ -158,7 +184,19 @@ export function Sidebar(p: Props) {
               })()}
               {folderMenu.folder && (() => {
                 const f = folderMenu.folder;
-                return <button className="ctx-item" onClick={() => { setFolderMenu(null); setFolderAsk({ title: `Rename folder “${f}”`, value: f, onOk: (v) => p.onRenameFolder(f, v) }); }}>✎ Rename folder…</button>;
+                const inside = p.connections.filter((c) => { const x = norm(c.folder ?? ''); return x === f || x.startsWith(f + ' /'); }).length;
+                const close = () => setFolderMenu(null);
+                return <>
+                  <button className="ctx-item" onClick={() => { close(); p.onNew(f); }}>＋ New connection here</button>
+                  {!f.includes('/') && <button className="ctx-item" onClick={() => { close(); setFolderAsk({ title: `New sub-folder in “${f}”`, value: '', onOk: (v) => addFolder(f + ' / ' + v) }); }}>📁 New sub-folder…</button>}
+                  <button className="ctx-item" onClick={() => { close(); setFolderAsk({ title: `Rename folder “${f}”`, value: f, onOk: (v) => {
+                    const to = norm(v);
+                    saveEmpty(liveEmpty.map((x) => (x === f || x.startsWith(f + ' /') ? to + x.slice(f.length) : x)));
+                    if (inside) p.onRenameFolder(f, to);
+                  } }); }}>✎ Rename folder…</button>
+                  <button className="ctx-item" disabled={inside > 0} title={inside ? `Move its ${inside} connection(s) out first` : 'Remove this empty folder'}
+                    onClick={() => { close(); saveEmpty(liveEmpty.filter((x) => x !== f && !x.startsWith(f + ' /'))); }}>🗑 Delete folder{inside ? ` (has ${inside})` : ''}</button>
+                </>;
               })()}
             </div>
           </div>
@@ -192,7 +230,9 @@ export function Sidebar(p: Props) {
           return (
             <div key={c.id} style={{ marginLeft: indent }}
               onContextMenu={(e) => { if ((e.target as HTMLElement).closest('.node.conn')) { e.preventDefault(); setFolderMenu({ x: e.clientX, y: e.clientY, conn: c }); } }}>
-              <div className={'node conn' + (p.activeConnId === c.id ? ' active' : '')}
+              <div className={'node conn' + (p.activeConnId === c.id ? ' active' : '')} draggable
+                onDragStart={(e) => { e.dataTransfer.setData('text/rowlight-conn', c.id); e.dataTransfer.effectAllowed = 'move'; }}
+                onDragEnd={() => setDragOver(null)}
                 style={{ boxShadow: colorOf(c) ? `inset 4px 0 0 ${colorOf(c)}` : undefined }}
                 onClick={() => { p.onSelect(c.id); if (s) toggle(ckey); }}
                 onDoubleClick={() => !s && p.onConnect(c.id)}>

@@ -473,3 +473,18 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--border); bo
 .pivot-note.warn { color: var(--warn-text, #8a5a00); background: var(--warn-bg, #fff4dc); }
 .pivot-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .grid-toolbar button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+/* Pivot: several fields */
+.pivot-config { flex-direction: column; align-items: stretch; gap: 4px; }
+.pivot-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pivot-label { width: 58px; font-size: 12px; color: var(--muted); }
+.pivot-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 8px; border-radius: 12px; font-size: 12px; background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.pivot-chip select { font-size: 12px; padding: 0 2px; border: 0; background: transparent; color: inherit; }
+.pivot-chip button { border: 0; background: none; padding: 0 5px; min-width: 0; height: auto; cursor: pointer; }
+.pivot-add { font-size: 12px; color: var(--muted); }
+
+.node.folder.drop { background: color-mix(in srgb, var(--accent) 22%, transparent); outline: 1px dashed var(--accent); }
+.folder-empty { font-style: italic; }
+.ctx-item:disabled { opacity: .5; cursor: default; }
+/* Sidebar header buttons wrap when the panel is narrow (nothing cut off) */
+.sidebar-head { flex-wrap: wrap; row-gap: 4px; }

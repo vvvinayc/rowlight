@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.16.0. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.16.1. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -71,7 +71,14 @@ Expand a connection to see databases → tables → columns. Click a table to op
   - Environment words (Prod, DR, UAT, Preprod…) are ignored.
   - Example: `KGFS LP Production` → **KGFS / LP**; `KGFS DR` → **KGFS**.
 - **New connections:** the **Folder** field is pre-filled; change it before saving. Existing connections were sorted once; after that Rowlight never moves a connection by itself.
-- **Moving and renaming:** right-click a connection → **Move to folder…** (type `KGFS` for client level only, or `KGFS / LP`). Right-click a folder → **Rename folder…**. Click a folder to open or close it (remembered).
+- **New folder:** the **📁+** button at the top of the connections panel. Type a client name (`ClientC`) or `Client / Product` (`ClientC / Loans`). The empty folder shows *"Drag a connection here"*.
+- **Moving:** drag a connection onto a folder, or right-click the connection → **Move to folder…**.
+- **Right-click a folder:**
+  - **New connection here** (the Folder field is filled in);
+  - **New sub-folder…**;
+  - **Rename folder…** (its connections move with it);
+  - **Delete folder** (only when it's empty).
+- Click a folder to open or close it (remembered).
 - **Order inside a folder:** Production, DR, UAT, Preprod, Dev. The folder shows how many are connected.
 
 ### Tabs
@@ -198,10 +205,11 @@ Write `where loan_id = :loan` and run. A box asks for `:loan` and shows exactly 
 **Totals bar:** select several cells and the bar below the grid shows **Count, Sum, Avg, Min, Max**, like Excel (also for decimals stored as text). Click a number to copy it.
 
 **Pivot (⊞ Pivot):** like an Excel pivot table, without leaving Rowlight.
-- **Rows:** group by a column (e.g. `status`), optionally **then by** a second one.
-- **Columns:** spread a column's values into columns (e.g. `schedule_impact_type`), or none.
-- **Values:** Count, Sum, Average, Min or Max of a column (e.g. Sum of `principal_balance`).
-- Totals per row and a Total row. The pivot is a normal grid: copy, export, filter.
+- **Rows:** one or more fields, e.g. `user_state`, then `bank_name`, then `branch_name`. Each extra field is a level, with a **sub-total** after each group (`INACTIVE Total`) and a grand **Total**.
+- **Columns:** none, one or more fields. Their value combinations become columns, e.g. `FIXED_EMI · COMPLETED`.
+- **Values:** one or more, side by side, e.g. **Count** and **Sum of principal_balance**. Sum / Average / Min / Max offer only number columns (ids last).
+- Fields show as chips: **×** removes one, **+ add** adds one.
+- The pivot is a normal grid: copy, export, filter.
 - It uses the rows shown (after filters). If the result was limited, the note says so: **Load all rows**, or **Open as SQL** for the same pivot as a `GROUP BY` query on the whole table.
 - **✕ Rows view** goes back.
 

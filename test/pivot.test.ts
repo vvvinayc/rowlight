@@ -1,32 +1,51 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pivot, pivotSql } from '../src/shared/pivot';
+import { numericColumns, pivot, pivotSql } from '../src/shared/pivot';
 
-const COLS = ['status', 'schedule_impact_type', 'principal_balance'];
+const COLS = ['id', 'state', 'bank', 'status', 'balance'];
 const DATA = [
-  ['COMPLETED', 'FIXED_EMI', '18901.62'],
-  ['COMPLETED', 'FIXED_EMI', '33379.62'],
-  ['COMPLETED_ROI_AMENDMENT_NOT_REQUIRED', 'FIXED_EMI', '102049.51'],
-  ['COMPLETED', 'FIXED_TENURE', '100.00'],
-  [null, 'FIXED_EMI', '5'],
+  ['1', 'ACTIVE', 'Haryana', 'OK', '100.50'],
+  ['2', 'INACTIVE', 'IRCS', 'OK', '200.00'],
+  ['3', 'INACTIVE', 'IRCS', 'FAIL', '50'],
+  ['4', 'INACTIVE', 'Dhanei', 'OK', '10'],
+  ['5', null, 'Dhanei', 'OK', null],
 ];
 
-test('count by one field', () => {
-  const r = pivot(COLS, DATA, { rows: [0], col: -1, agg: 'count', value: 0 });
-  assert.deepEqual(r.columns, ['status', 'Count']);
-  assert.deepEqual(r.rows, [['COMPLETED', 3], ['COMPLETED_ROI_AMENDMENT_NOT_REQUIRED', 1], [null, 1], ['Total', 5]]);
+test('one row field, count', () => {
+  const r = pivot(COLS, DATA, { rows: [1], cols: [], values: [{ agg: 'count', field: 0 }] });
+  assert.deepEqual(r.columns, ['state', 'Count']);
+  assert.deepEqual(r.rows, [['ACTIVE', 1], ['INACTIVE', 3], [null, 1], ['Total', 5]]);
 });
 
-test('sum spread into columns, with totals', () => {
-  const r = pivot(COLS, DATA, { rows: [0], col: 1, agg: 'sum', value: 2 });
-  assert.deepEqual(r.columns, ['status', 'FIXED_EMI', 'FIXED_TENURE', 'Total']);
-  assert.deepEqual(r.rows[0], ['COMPLETED', '52281.24', '100.00', '52381.24']);
-  assert.deepEqual(r.rows[r.rows.length - 1], ['Total', '154335.75', '100.00', '154435.75']);
+test('two row levels get sub-totals; two values side by side', () => {
+  const r = pivot(COLS, DATA, { rows: [1, 2], cols: [], values: [{ agg: 'count', field: 0 }, { agg: 'sum', field: 4 }] });
+  assert.deepEqual(r.columns, ['state', 'bank', 'Count', 'Sum of balance']);
+  assert.deepEqual(r.rows, [
+    ['ACTIVE', 'Haryana', 1, '100.50'],
+    ['ACTIVE Total', '', 1, '100.50'],
+    ['INACTIVE', 'Dhanei', 1, '10.00'],
+    ['INACTIVE', 'IRCS', 2, '250.00'],
+    ['INACTIVE Total', '', 3, '260.00'],
+    [null, 'Dhanei', 1, null],
+    ['NULL Total', '', 1, null],
+    ['Total', '', 5, '360.50'],
+  ]);
+  assert.deepEqual(r.totalRows, [1, 4, 6, 7]);
 });
 
-test('GROUP BY SQL for the whole table', () => {
-  const sql = pivotSql('SELECT * from financialForms.x;', COLS, { rows: [0], col: 1, agg: 'count', value: 0 }, ['FIXED_EMI', 'NULL'], 'mysql');
-  assert.match(sql, /COUNT\(CASE WHEN p\.`schedule_impact_type` = 'FIXED_EMI' THEN 1 END\) AS `FIXED_EMI`/);
-  assert.match(sql, /p\.`schedule_impact_type` IS NULL/);
-  assert.match(sql, /FROM \(\nSELECT \* from financialForms\.x\n\) p\nGROUP BY p\.`status`/);
+test('two column fields combine; values per combination', () => {
+  const r = pivot(COLS, DATA, { rows: [1], cols: [2, 3], values: [{ agg: 'count', field: 0 }] });
+  assert.deepEqual(r.columns, ['state', 'Dhanei · OK', 'Haryana · OK', 'IRCS · FAIL', 'IRCS · OK', 'Total']);
+  assert.deepEqual(r.rows[1], ['INACTIVE', 1, null, 1, 1, 3]);
+});
+
+test('numeric columns for Sum, ids last', () => {
+  assert.deepEqual(numericColumns(COLS, DATA), [4, 0]);
+});
+
+test('GROUP BY SQL with several fields', () => {
+  const sql = pivotSql('SELECT * from x;', COLS, { rows: [1, 2], cols: [3], values: [{ agg: 'count', field: 0 }, { agg: 'sum', field: 4 }] }, [['FAIL'], ['OK']], 'mysql');
+  assert.match(sql, /COUNT\(CASE WHEN p\.`status` = 'FAIL' THEN 1 END\) AS `FAIL · Count`/);
+  assert.match(sql, /SUM\(CASE WHEN p\.`status` = 'OK' THEN p\.`balance` END\) AS `OK · Sum of balance`/);
+  assert.match(sql, /GROUP BY p\.`state`, p\.`bank`/);
 });
