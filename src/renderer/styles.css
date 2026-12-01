@@ -488,3 +488,39 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--border); bo
 .ctx-item:disabled { opacity: .5; cursor: default; }
 /* Sidebar header buttons wrap when the panel is narrow (nothing cut off) */
 .sidebar-head { flex-wrap: wrap; row-gap: 4px; }
+
+/* Icons (codicon font) and dropdown menus */
+.ri { font-family: codicon; font-size: 15px; line-height: 1; display: inline-block; vertical-align: -3px; speak: never; }
+button .ri + span, button .ri + b { margin-left: 5px; }
+.icon-btn { padding-left: 7px; padding-right: 7px; }
+.menu-anchor { position: relative; display: inline-flex; }
+.dropdown { position: absolute; top: calc(100% + 4px); left: 0; z-index: 60; min-width: 230px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,.25); padding: 4px; display: flex; flex-direction: column; }
+.dropdown.right, .menu-anchor.right .dropdown { left: auto; right: 0; }
+.dropdown .ctx-item { display: flex; align-items: center; gap: 8px; }
+.menu-icon { width: 16px; display: inline-flex; justify-content: center; opacity: .85; }
+.menu-label { flex: 1; }
+.menu-hint { color: var(--muted); font-size: 11px; }
+
+/* Command palette */
+.palette-backdrop { align-items: flex-start; padding-top: 70px; }
+.palette { width: min(640px, 92vw); max-height: 70vh; display: flex; flex-direction: column; padding: 8px; }
+.palette-list { overflow: auto; margin-top: 6px; }
+.palette-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 5px; cursor: pointer; }
+.palette-item.picked { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.palette-item kbd { font-size: 11px; }
+
+/* Tidy-up: toolbar separators, palette button, tab rename, status bar, welcome */
+.tb-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--border); }
+.db-select { display: inline-flex; align-items: center; gap: 4px; }
+.palette-btn { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); min-width: 230px; justify-content: flex-start; }
+.palette-btn kbd { margin-left: auto; font-size: 10px; }
+.tab-rename { width: 150px; font-size: 12px; padding: 0 4px; height: 20px; }
+.statusbar { gap: 0; }
+.status-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.status-item { display: inline-flex; align-items: center; gap: 4px; padding: 0 10px; border-left: 1px solid var(--border); white-space: nowrap; }
+.status-item.ro { color: var(--ok); }
+.status-item.rw { color: var(--warn); }
+.status-item .dot { margin: 0; }
+.welcome { text-align: center; }
+.welcome-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin: 16px 0; }
+.welcome-actions button { padding: 8px 14px; }

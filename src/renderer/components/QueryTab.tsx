@@ -7,11 +7,12 @@ import { metaCache, subscribe as subscribeMeta } from '../metaCache';
 import { ParamsDialog } from './ParamsDialog';
 import { SaveQueryDialog } from './SavedQueries';
 import { CompareView, ComparePicker, type CompareData } from './CompareView';
+import { Icon, MenuButton } from './Icon';
 import { compareTables, isReadOnlyQuery } from '../../shared/compare';
 import { allNumbers, isTextType, listColumn, listPaste, pastedList, toSqlList } from '../../shared/pasteList';
 import { findParams, fillParams } from '../../shared/sqlParams';
 import { formatEditor, minifyJsonInEditor, monaco, registerEditorContext, statementsWithoutWhere, updateHints } from '../monacoSetup';
-import { closestNames, fixBareStars, parseMissingName, replaceName, smartStatements, statementAt, withSemicolons, type MissingName } from '../../shared/sqlSmart';
+import { closestNames, fixBareStars, maskSql, parseMissingName, replaceName, smartStatements, statementAt, withSemicolons, type MissingName } from '../../shared/sqlSmart';
 import { parseTableRefs, baseName } from '../../shared/sqlAssist';
 import { smart } from '../smart';
 import { editorTheme } from '../theme';
@@ -42,6 +43,8 @@ export interface TabState {
   autoRun?: boolean;
   /** .sql file this tab was opened from / saved to. */
   filePath?: string;
+  /** "user": renamed by double-click (kept); "auto": named after the query's main table (updated when it changes). */
+  named?: 'user' | 'auto';
 }
 
 export interface EditorHandle {
@@ -73,6 +76,8 @@ interface Props {
   /** Rows a SELECT returns at first (the auto-LIMIT; 0 = all). Changed from the toolbar, applies everywhere. */
   rowLimit: number;
   onRowLimit(n: number): void;
+  /** After a run: the main table of the query, so the tab can be named after it. */
+  onAutoTitle(table: string): void;
 }
 
 const LIMIT_CHOICES = [100, 200, 500, 1000, 5000, 0];
@@ -95,7 +100,7 @@ function flashRange(editor: monaco.editor.IStandaloneCodeEditor, model: monaco.e
   setTimeout(() => deco.clear(), 700);
 }
 
-export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onToggleReadOnly, onRegister, onStatus, onHistoryChanged, onShare, shared, onTextChange, connections, sessions, onConnect, rowLimit, onRowLimit }: Props) {
+export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onToggleReadOnly, onRegister, onStatus, onHistoryChanged, onShare, shared, onTextChange, connections, sessions, onConnect, rowLimit, onRowLimit, onAutoTitle }: Props) {
   const textChangeRef = useRef(onTextChange);
   textChangeRef.current = onTextChange;
   const onStatusRef = useRef(onStatus);
@@ -436,6 +441,10 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
       const failed = r.messages.find((m) => m.error);
       if (failed?.error) { setError(failed.error.message); suggestFix(failed.error.message, failed.sql || sql); }
       setView(r.results.length && !failed ? 0 : 'messages');
+      if (!failed) {
+        const ref = parseTableRefs(maskSql(sql), db || conn.database, conn.type)[0];
+        if (ref) onAutoTitle(baseName(ref.table));
+      }
       const rows = r.results.reduce((a, b) => a + b.rows.length, 0);
       onStatus((r.cancelled ? 'Query cancelled' : failed ? 'Query failed' : `${r.results.length ? rows.toLocaleString() + ' rows' : 'Done'} in ${fmtMs(r.totalMs)}`) + starNote);
       onHistoryChanged();
@@ -447,6 +456,24 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
     }
   }
   runRef.current = run;
+
+  // Commands from the top-bar menu / command palette for the visible tab.
+  const tabCmdRef = useRef<(action: string) => void>(() => {});
+  tabCmdRef.current = (action: string) => {
+    if (action === 'run') run();
+    else if (action === 'script') run(undefined, 'script');
+    else if (action === 'cancel') cancel();
+    else if (action === 'format') doFormatRef.current();
+    else if (action === 'saveQuery') saveQueryRef.current();
+    else if (action === 'compare') setPicker(true);
+    else if (action === 'toggleResults') setResultsOpen(!resultsOpen);
+    else if (action === 'share') onShare();
+  };
+  useEffect(() => {
+    const on = (e: Event) => { const d = (e as CustomEvent).detail; if (d?.tabId === tab.id) tabCmdRef.current(d.action); };
+    window.addEventListener('rowlight:tab-cmd', on);
+    return () => window.removeEventListener('rowlight:tab-cmd', on);
+  }, [tab.id]);
 
   columnIsTextRef.current = async (before: string) => {
     const col = listColumn(before);
@@ -630,11 +657,11 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
       <div className={'toolbar' + (colorOf(conn) ? ' colored' : '')}
         style={{ ['--conn-color' as string]: colorOf(conn) } as React.CSSProperties}>
         <button className="primary" onClick={() => run()} disabled={running || !connected}
-          title={smart().runAtCursor ? 'Run the selection, or the statement under the cursor (Ctrl+Enter)' : 'Run the selection, or the whole script (Ctrl+Enter)'}>▶ Run</button>
+          title={smart().runAtCursor ? 'Run the selection, or the statement under the cursor (Ctrl+Enter)' : 'Run the selection, or the whole script (Ctrl+Enter)'}><Icon name="play" /><span>Run</span></button>
         {smart().runAtCursor && (
-          <button onClick={() => run(undefined, 'script')} disabled={running || !connected} title="Run the whole script (Ctrl+Shift+Enter)">▶▶ Script</button>
+          <button className="icon-btn" onClick={() => run(undefined, 'script')} disabled={running || !connected} title="Run the whole script (Ctrl+Shift+Enter)"><Icon name="runAll" /></button>
         )}
-        <button onClick={cancel} disabled={!running} title="Cancel the running query">■ Cancel</button>
+        <button className="icon-btn" onClick={cancel} disabled={!running} title="Cancel the running query"><Icon name="stop" /></button>
         <label className="limit-select" title="How many rows a SELECT returns at first (more load when you scroll, or with “All rows”). Applies to every tab.">Rows
           <select value={rowLimit} onChange={(e) => {
             const n = Number(e.target.value);
@@ -645,16 +672,10 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
             {[...new Set([...LIMIT_CHOICES, rowLimit])].sort((a, b) => (a || Infinity) - (b || Infinity)).map((n) => <option key={n} value={n}>{n ? n.toLocaleString() : 'All'}</option>)}
           </select>
         </label>
-        <button onClick={() => saveQueryRef.current()} title="Save the query under the cursor (or the selection) with a name. Ctrl+P finds it again.">☆ Save</button>
-        {partner && (
-          <span className="split-btn">
-            <button onClick={() => runCompareRef.current(partner.id)} disabled={running || !connected}
-              title={`Run the query under the cursor on ${conn.name} and ${partner.name} and show the differences (SELECT only)`}>⇄ Compare with {partner.name}</button>
-            <button onClick={() => setPicker(true)} disabled={running || !connected} title="Compare with another connection…">▾</button>
-          </span>
-        )}
-        <button onClick={() => doFormatRef.current()} title="Format the selection, or the whole script (Ctrl+Shift+F)">Format</button>
-        <label className="db-select">DB
+        <span className="tb-sep" />
+        <button className="icon-btn" onClick={() => doFormatRef.current()} title="Format the selection, or the whole script (Ctrl+Shift+F)"><Icon name="wand" /></button>
+        <button className="icon-btn" onClick={() => saveQueryRef.current()} title="Save the query under the cursor (or the selection) with a name. Ctrl+P finds it again."><Icon name="starEmpty" /></button>
+        <label className="db-select" title="Database for this tab"><Icon name="database" />
           <select value={db} onChange={(e) => changeDb(e.target.value)} disabled={!connected || running}
             // Opening the list loads it if it is missing (or failed before) - never just "(none)".
             onMouseDown={() => { if (connected && !metaCache.peekDatabases(conn.id)) metaCache.databases(conn.id, true).catch(() => {}); }}
@@ -669,13 +690,28 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
         </label>
         <button className={'ro-toggle ' + (readOnly ? 'on' : 'off')} onClick={onToggleReadOnly}
           title={readOnly ? 'Read-only: writes and DDL are blocked. Click to allow writes.' : 'Writes allowed. Click to switch to read-only.'}>
-          {readOnly ? '🔒 Read-only' : '⚠ Writes allowed'}
+          <Icon name={readOnly ? 'lock' : 'warning'} /><span>{readOnly ? 'Read-only' : 'Writes allowed'}</span>
         </button>
+        {partner && (
+          <span className="split-btn">
+            <button onClick={() => runCompareRef.current(partner.id)} disabled={running || !connected}
+              title={`Run the query under the cursor on ${conn.name} and ${partner.name} and show the differences (SELECT only)`}><Icon name="compare" /><span>{partner.name}</span></button>
+            <button onClick={() => setPicker(true)} disabled={running || !connected} title="Compare with another connection…"><Icon name="chevronDown" /></button>
+          </span>
+        )}
         {running && <span className="spinner">Running…</span>}
         <span className="spacer" />
-        <button className={'share-btn' + (shared ? ' on' : '')} onClick={onShare} disabled={!connected}
-          title="Let Claude Code query this connection (read-only, local only)">✦ {shared ? 'Shared with Claude' : 'Share with Claude'}</button>
-        <span className="muted small">{conn.name}{conn.ssh.enabled ? (conn.ssh.profileId ? ' via SSH profile' : ` via ${conn.ssh.host}`) : ''} · {connected ? 'connected' : 'disconnected'}</span>
+        {shared && <button className="share-btn on" onClick={onShare} title="Shared with Claude (read-only, local only). Click to manage."><Icon name="sparkle" /><span>Shared</span></button>}
+        <span className="menu-anchor right">
+          <MenuButton className="icon-btn" title="More actions" items={[
+            { label: 'Run the whole script', hint: 'Ctrl+Shift+Enter', icon: 'runAll', disabled: running || !connected, onClick: () => run(undefined, 'script') },
+            { label: 'Format', hint: 'Ctrl+Shift+F', icon: 'wand', onClick: () => doFormatRef.current() },
+            { label: 'Save this query…', icon: 'starEmpty', onClick: () => saveQueryRef.current() },
+            { label: 'Compare with another connection…', icon: 'compare', disabled: running || !connected, onClick: () => setPicker(true) },
+            { label: shared ? 'Shared with Claude: manage…' : 'Share with Claude…', icon: 'sparkle', disabled: !connected, onClick: onShare, sep: true },
+            { label: (resultsOpen ? 'Hide' : 'Show') + ' results', hint: 'Ctrl+R', icon: 'layout', onClick: () => setResultsOpen(!resultsOpen), sep: true },
+          ]}><Icon name="kebab" /></MenuButton>
+        </span>
       </div>
       <div className="editor-host" ref={hostRef} style={resultsOpen ? { height: editorH } : { flex: 1 }} />
       {resultsOpen && <div className="splitter" onMouseDown={startSplit} title="Drag to resize" />}
@@ -735,11 +771,11 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
               {result.results.map((rs, i) => (
                 <div key={i} className="stacked-item"
                   style={result.results.length === 1 ? { flex: 1 } : { height: stackedHeight(rs.rows.length) }}>
-                  <div className="stacked-head">
+                  {result.results.length > 1 && <div className="stacked-head">
                     <b>Result {i + 1}</b>
                     <span className="muted">{rs.rows.length.toLocaleString()} rows{rs.limitApplied && paging[i]?.hasMore !== false ? ' · row limit, more available' : ''}</span>
                     {rs.sql && <code className="stacked-sql" title={rs.sql}>{rs.sql.replace(/\s+/g, ' ')}</code>}
-                  </div>
+                  </div>}
                   <ResultsGrid
                     columns={rs.columns}
                     rows={rs === single ? edits.rows : rs.rows}

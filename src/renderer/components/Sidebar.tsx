@@ -4,6 +4,7 @@ import React, { useEffect, useReducer, useRef, useState } from 'react';
 import type { ConnectionConfig, SessionInfo } from '../../shared/types';
 import { colorOf } from '../../shared/defaults';
 import { envRank, splitFolder } from '../../shared/folders';
+import { Icon } from './Icon';
 import { errorText } from '../api';
 import { metaCache, subscribe } from '../metaCache';
 
@@ -116,23 +117,30 @@ export function Sidebar(p: Props) {
         <span className="spacer" />
         <button title="Import connections from a file" onClick={p.onImport}>Import</button>
         <button title="Export connections to a file" onClick={p.onExport} disabled={!p.connections.length}>Export</button>
-        <button title="New folder (client, or Client / Product)" onClick={() => setFolderAsk({ title: 'New folder', value: '', onOk: addFolder })}>📁+</button>
-        <button title="New connection" onClick={() => p.onNew()}>+ New</button>
+        <button title="New folder (client, or Client / Product)" onClick={() => setFolderAsk({ title: 'New folder', value: '', onOk: addFolder })}><Icon name="newFolder" /></button>
+        <button title="New connection" onClick={() => p.onNew()}><Icon name="add" /><span>New</span></button>
       </div>
-      <input className="sidebar-search" placeholder="Search tables in all databases…" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <input className="sidebar-search" placeholder="Search connections and tables…" value={search} onChange={(e) => setSearch(e.target.value)} />
       <div className="tree">
         {p.connections.length === 0 && <div className="muted pad">No connections yet. Click “+ New”.</div>}
         {(() => {
           // Folder tree: Client → (Product) → connections, ordered Production, DR, UAT, Preprod, Dev.
           const tree = new Map<string, Map<string, ConnectionConfig[]>>();
-          for (const c of p.connections) {
+          // Searching: keep connections whose name / folder matches, or (connected) that have a matching table.
+          const matches = (c: ConnectionConfig) => {
+            if (!q) return true;
+            if ((c.name + ' ' + (c.folder ?? '')).toLowerCase().includes(q)) return true;
+            if (!p.sessions[c.id]) return false;
+            return (metaCache.peekDatabases(c.id) ?? []).some((d) => d.toLowerCase().includes(q) || (metaCache.peekTables(c.id, d) ?? []).some((t) => t.name.toLowerCase().includes(q)));
+          };
+          for (const c of p.connections.filter(matches)) {
             const [top, sub] = splitFolder(c.folder);
             if (!tree.has(top)) tree.set(top, new Map());
             const t = tree.get(top)!;
             if (!t.has(sub)) t.set(sub, []);
             t.get(sub)!.push(c);
           }
-          for (const f of liveEmpty) {
+          for (const f of q ? [] : liveEmpty) {
             const [top, sub] = splitFolder(f);
             if (!tree.has(top)) tree.set(top, new Map());
             if (!tree.get(top)!.has(sub)) tree.get(top)!.set(sub, []);
@@ -149,22 +157,23 @@ export function Sidebar(p: Props) {
                 onDrop={(e) => { e.preventDefault(); setDragOver(null); const id = e.dataTransfer.getData('text/rowlight-conn'); if (id) moveTo(folderPath, id); }}
                 title="Click: open / close · Drop a connection here to move it · Right-click: more">
                 <span className="twisty">{collapsed.has(key) ? '▸' : '▾'}</span>
-                <span className="icon">📁</span>
+                <span className="icon"><Icon name="folder" /></span>
                 <span className="label">{label}</span>
                 <span className="muted small">{on ? `${on} connected · ` : ''}{list.length || 'empty'}</span>
               </div>
             );
           };
           const out: React.ReactNode[] = [];
+          if (q && !tree.size) out.push(<div key="nomatch" className="muted pad">No connection or table matches “{search}”.</div>);
           for (const top of [...tree.keys()].sort((a, b) => (a === 'Other' ? 1 : b === 'Other' ? -1 : a.localeCompare(b)))) {
             const subs = tree.get(top)!;
             const all = [...subs.values()].flat();
             out.push(head('F:' + top, top, all, 0, top));
-            if (collapsed.has('F:' + top)) continue;
+            if (collapsed.has('F:' + top) && !q) continue;
             for (const sub of [...subs.keys()].filter(Boolean).sort()) {
               const key = 'F:' + top + ' / ' + sub;
               out.push(head(key, sub, subs.get(sub)!, 14, top + ' / ' + sub));
-              if (!collapsed.has(key)) out.push(...[...subs.get(sub)!].sort(byEnv).map((c) => renderConn(c, 24)));
+              if (!collapsed.has(key) || q) out.push(...[...subs.get(sub)!].sort(byEnv).map((c) => renderConn(c, 24)));
               if (!collapsed.has(key) && !subs.get(sub)!.length) out.push(<div key={'e:' + key} className="node muted small folder-empty" style={{ paddingLeft: 46 }}>Drag a connection here</div>);
             }
             out.push(...[...(subs.get('') ?? [])].sort(byEnv).map((c) => renderConn(c, 12)));
@@ -244,14 +253,14 @@ export function Sidebar(p: Props) {
                   {s ? (
                     <>
                       <button title={`New query tab for ${c.name}`} onClick={() => p.onNewTab(c.id)}>SQL</button>
-                      <button title="Refresh metadata" onClick={() => refresh(c.id)}>⟳</button>
-                      <button title="Disconnect" onClick={() => p.onDisconnect(c.id)}>⏏</button>
+                      <button title="Reload databases and tables" onClick={() => refresh(c.id)}><Icon name="refresh" /></button>
+                      <button title="Disconnect" onClick={() => p.onDisconnect(c.id)}><Icon name="disconnect" /></button>
                     </>
                   ) : (
                     <button title="Connect" disabled={p.connecting[c.id]} onClick={() => p.onConnect(c.id)}>{p.connecting[c.id] ? '…' : 'Connect'}</button>
                   )}
-                  <button title="Edit" onClick={() => p.onEdit(c)}>✎</button>
-                  <button title="Delete" onClick={() => p.onDelete(c)}>🗑</button>
+                  <button title="Edit" onClick={() => p.onEdit(c)}><Icon name="edit" /></button>
+                  <button title="Delete" onClick={() => p.onDelete(c)}><Icon name="trash" /></button>
                 </span>
               </div>
               {isOpen && errors[ckey] && <div className="node err" style={{ paddingLeft: 24 }}>{errors[ckey]}</div>}

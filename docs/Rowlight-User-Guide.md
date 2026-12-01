@@ -1,8 +1,21 @@
 # Rowlight User Guide
 
-Version 0.16.1. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.17.0. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
+
+### The window at a glance
+- **Top bar:**
+  - **+ Query tab**, **★ Saved** and **History**;
+  - **☰ Menu**: open / save .sql files, SSH profiles, Settings, shortcuts, zoom, theme, check for updates;
+  - on the right, **Type an action…** (the command palette, **Ctrl+Shift+P**) and the theme button.
+- **Query toolbar:** **▶ Run** (Ctrl+Enter), run script, cancel, **Rows ▾**, format, ☆ save query, the database, the read-only switch, **⇄ Compare** (when the connection has a partner), and **⋮** for more (Share with Claude, hide results…).
+- **Command palette (Ctrl+Shift+P):** type part of any action and press Enter. For example *format*, *compare*, *rows 500*, *dark theme*, *ssh*, *new connection*.
+- **Tabs:**
+  - after a query runs, a tab is named after its main table (`loan_accounts`);
+  - **double-click** a tab to give it your own name, which is kept.
+- **Status bar** (bottom): the current tab's connection, database, **Read-only / Writes allowed** and the Rows setting.
+- **Starting with no connection:** the welcome screen offers **New connection**, **Import connections**, all actions and the shortcuts.
 
 ## Contents
 
@@ -60,7 +73,7 @@ Press **F1** in the app at any time for the full keyboard shortcut list with sho
 **Connect** on a connection opens a query tab. **⏏** disconnects. **⟳** reloads the table list after schema changes. **✎** edits, **🗑** deletes (with its history).
 
 ### Browsing
-Expand a connection to see databases → tables → columns. Click a table to open `SELECT * FROM table` in a new tab. The **ⓘ** next to a table shows its details (columns, keys, indexes). The search box at the top finds tables in **all** databases.
+Expand a connection to see databases → tables → columns. Click a table to open `SELECT * FROM table` in a new tab. The **ⓘ** next to a table shows its details (columns, keys, indexes). The search box at the top (**Search connections and tables…**) finds connections by name or folder (`dr` shows every DR connection), and tables in **all** databases of the connected ones. Folders open while you search.
 
 ## 3. Working with several connections
 
@@ -71,7 +84,7 @@ Expand a connection to see databases → tables → columns. Click a table to op
   - Environment words (Prod, DR, UAT, Preprod…) are ignored.
   - Example: `KGFS LP Production` → **KGFS / LP**; `KGFS DR` → **KGFS**.
 - **New connections:** the **Folder** field is pre-filled; change it before saving. Existing connections were sorted once; after that Rowlight never moves a connection by itself.
-- **New folder:** the **📁+** button at the top of the connections panel. Type a client name (`ClientC`) or `Client / Product` (`ClientC / Loans`). The empty folder shows *"Drag a connection here"*.
+- **New folder:** the **new-folder button** (folder icon) at the top of the connections panel. Type a client name (`ClientC`) or `Client / Product` (`ClientC / Loans`). The empty folder shows *"Drag a connection here"*.
 - **Moving:** drag a connection onto a folder, or right-click the connection → **Move to folder…**.
 - **Right-click a folder:**
   - **New connection here** (the Folder field is filled in);

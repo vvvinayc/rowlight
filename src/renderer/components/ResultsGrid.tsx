@@ -509,7 +509,9 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
         )}
         {pivot && <button className={pivotOpen ? 'active' : ''} onClick={() => setPivotOpen((v) => !v)} title="Pivot (like Excel): count / sum by status, type… of the rows shown">⊞ Pivot</button>}
         <span className="spacer" />
-        {editNote && <span className={'edit-note small' + (editable ? ' on' : '')} title={editNote}>{editNote}</span>}
+        {editNote && (editable || editNote.startsWith('✎')
+          ? <span className={'edit-note small' + (editable ? ' on' : '')} title={editNote}>{editNote}</span>
+          : <span className="edit-note small" title={editNote}>View only</span>)}
         <button onClick={() => doExport('csv')}>Export CSV</button>
         <button onClick={() => doExport('xlsx')}>Export Excel</button>
       </div>

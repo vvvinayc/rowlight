@@ -6,9 +6,14 @@ const GROUPS: { title: string; items: [keys: string, what: string, how?: string]
   {
     title: 'Tabs, files and window',
     items: [
+      ['Ctrl+Shift+P', 'Command palette: type any action and press Enter', "Format, compare, export, rows 500, dark theme, SSH profiles… Also the “Type an action…” box at the top right."],
       ['Ctrl+E', 'New query tab for the connection of the current tab'],
+      ['Double-click a tab', 'Rename it', "Tabs are named after the main table of their query (loan_accounts) until you rename them; your name is kept."],
+      ['☰ Menu (top bar)', 'Open / save .sql files, SSH profiles, Settings, shortcuts, zoom, theme, updates'],
+      ['⋮ (query toolbar)', 'More actions: run script, format, save query, compare, Share with Claude, hide results'],
       ['Click a connection on the left', 'Go to its tab (opens one if it has none)', "To work on two connections side by side (e.g. LP Production and DR): click DR on the left, or its SQL button, and you get a DR tab next to the LP one. Ctrl+E then opens more DR tabs. Give each connection a colour (✎ Edit → Colour) to tell the tabs apart."],
-      ['📁+ (connections panel)', 'New folder (client, or Client / Product)', "Make the folder first, then drag connections onto it, or right-click it → New connection here."],
+      ['Search box (connections panel)', 'Find connections by name or folder, and tables in connected ones', "Type “dr” to see every DR connection; folders open while searching."],
+      ['New folder button (connections panel)', 'New folder (client, or Client / Product)', "Make the folder first, then drag connections onto it, or right-click it → New connection here."],
       ['Drag a connection onto a folder', 'Move it to that folder', "Or right-click the connection → Move to folder…"],
       ['Right-click a folder', 'New connection here, New sub-folder…, Rename folder…, Delete folder (when empty)', "Every connection is in a folder, proposed from its name (KGFS LP Production → KGFS / LP). Click a folder to open / close it. Inside a folder: Production, DR, UAT, Preprod, Dev."],
       ['Tab colours', 'Automatic: PROD red, DR orange, UAT / staging yellow, dev green', "Comes from the connection name. To choose another colour, or none: ✎ Edit the connection → Colour (A = automatic, ∅ = no colour)."],

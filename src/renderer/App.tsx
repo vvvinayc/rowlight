@@ -11,6 +11,8 @@ import { ConnectionDialog } from './components/ConnectionDialog';
 import { QueryTab, type EditorHandle, type TabState } from './components/QueryTab';
 import { HistoryPanel } from './components/HistoryPanel';
 import { SavedQueriesDialog } from './components/SavedQueries';
+import { CommandPalette, type Command } from './components/CommandPalette';
+import { Icon, MenuButton, type MenuItem } from './components/Icon';
 import { getPrivate, setPrivate } from './privateStore';
 import { autoFolder } from '../shared/folders';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
@@ -37,7 +39,7 @@ const ERROR_TITLES: Record<string, string> = {
 const TABS_KEY = 'app.openTabs';
 interface PersistedTabs {
   active: string | null;
-  tabs: { id: string; connId: string; title: string; filePath?: string; sql: string; savedSql?: string }[];
+  tabs: { id: string; connId: string; title: string; filePath?: string; sql: string; savedSql?: string; named?: 'user' | 'auto' }[];
 }
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
@@ -65,6 +67,8 @@ export function App() {
   const [showHistory, setShowHistory] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showSaved, setShowSaved] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string; text: string } | null>(null);
   // Connections panel on the left: hide / show with the ☰ button or Ctrl+B (remembered).
   const [sidebarOpen, setSidebarOpen] = useState(() => { try { return localStorage.getItem('rowlight.sidebarOpen') !== '0'; } catch { return true; } });
   useEffect(() => { try { localStorage.setItem('rowlight.sidebarOpen', sidebarOpen ? '1' : '0'); } catch { /* ignore */ } }, [sidebarOpen]);
@@ -133,7 +137,7 @@ export function App() {
         texts.current.set(t.id, t.sql);
         if (t.filePath && typeof t.savedSql === 'string') savedTexts.current.set(t.id, t.savedSql);
       }
-      setTabs(list.map((t) => ({ id: t.id, connId: t.connId, title: t.title, initialSql: t.sql, filePath: t.filePath })));
+      setTabs(list.map((t) => ({ id: t.id, connId: t.connId, title: t.title, initialSql: t.sql, filePath: t.filePath, named: t.named })));
       setDirty(Object.fromEntries(list.filter((t) => t.filePath && t.sql !== t.savedSql).map((t) => [t.id, true])));
       setActiveTabId(list.some((t) => t.id === saved.active) ? saved.active : list[0]?.id ?? null);
     } catch { /* corrupt: start fresh */ }
@@ -146,7 +150,7 @@ export function App() {
       const data: PersistedTabs = {
         active: activeIdRef.current,
         tabs: tabsRef.current.map((t) => ({
-          id: t.id, connId: t.connId, title: t.title, filePath: t.filePath,
+          id: t.id, connId: t.connId, title: t.title, filePath: t.filePath, named: t.named,
           sql: texts.current.get(t.id) ?? t.initialSql,
           savedSql: savedTexts.current.get(t.id),
         })),
@@ -212,11 +216,26 @@ export function App() {
     if (!connId) { setStatus('Select a connection in the sidebar first.'); return; }
     const conn = connections.find((c) => c.id === connId);
     const n = tabs.filter((t) => t.connId === connId).length + 1;
-    const tab: TabState = { id: newTabId(), connId, title: title ?? `${conn?.name ?? 'SQL'} ${n}`, initialSql: sql, autoRun };
+    // A tab opened with a name (saved query, double-clicked table) keeps it; others are named after their table.
+    const tab: TabState = { id: newTabId(), connId, title: title ?? `${conn?.name ?? 'SQL'} ${n}`, initialSql: sql, autoRun, named: title ? 'user' : undefined };
     setTabs((t) => [...t, tab]);
     setActiveTabId(tab.id);
     setActiveConnId(connId);
   }, [connections, tabs]);
+
+  function finishRename(save: boolean) {
+    if (!renaming) return;
+    const text = renaming.text.trim();
+    if (save && text) setTabs((list) => list.map((t) => (t.id === renaming.id ? { ...t, title: text, named: 'user' } : t)));
+    setRenaming(null);
+    setTimeout(persistTabs, 0);
+  }
+
+  /** After a query ran: name the tab after its main table ("loan_accounts"), unless the user renamed it or it is a file. */
+  function autoTitle(tabId: string, table: string) {
+    setTabs((list) => list.map((t) => (t.id === tabId && t.named !== 'user' && !t.filePath && t.title !== table ? { ...t, title: table, named: 'auto' } : t)));
+    setTimeout(persistTabs, 0);
+  }
 
   function closeTab(id: string) {
     const tab = tabs.find((t) => t.id === id);
@@ -248,6 +267,7 @@ export function App() {
       }
       if (!e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
+      if (k === 'p' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); setShowPalette((v) => !v); return; }
       if (k === 'p' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); setShowSaved((v) => !v); }
       if (k === 'b' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); setSidebarOpen((v) => !v); }
       if (k === 'e' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); shortcuts.current.newTab(); }
@@ -365,6 +385,70 @@ export function App() {
     openTab(connId, sql, true, table);
   }
 
+  // ---------- commands: the ☰ menu and the command palette (Ctrl+Shift+P) ----------
+  const tabCmd = (action: string) => window.dispatchEvent(new CustomEvent('rowlight:tab-cmd', { detail: { tabId: activeTabId, action } }));
+  const setRows = async (n: number) => {
+    try { const saved = await unwrap(api.settings.save({ ...settings, selectLimit: n })); setSettings(saved); setStatus(n ? `Rows per SELECT: ${n.toLocaleString()}` : 'Rows per SELECT: all'); }
+    catch (e) { setStatus(errorText(e)); }
+  };
+  const noTab = !activeTabId;
+  const commands: Command[] = [
+    { id: 'run', group: 'Query', label: 'Run the statement under the cursor', keys: 'Ctrl+Enter', icon: 'play', disabled: noTab, run: () => tabCmd('run') },
+    { id: 'script', group: 'Query', label: 'Run the whole script', keys: 'Ctrl+Shift+Enter', icon: 'runAll', disabled: noTab, run: () => tabCmd('script') },
+    { id: 'cancel', group: 'Query', label: 'Cancel the running query', icon: 'stop', disabled: noTab, run: () => tabCmd('cancel') },
+    { id: 'format', group: 'Query', label: 'Format SQL (or JSON)', keys: 'Ctrl+Shift+F', icon: 'wand', disabled: noTab, run: () => tabCmd('format') },
+    { id: 'savequery', group: 'Query', label: 'Save this query (★ Saved)', icon: 'starEmpty', disabled: noTab, run: () => tabCmd('saveQuery') },
+    { id: 'compare', group: 'Query', label: 'Compare with another connection…', icon: 'compare', disabled: noTab, run: () => tabCmd('compare') },
+    { id: 'results', group: 'View', label: 'Hide / show the results panel', keys: 'Ctrl+R', icon: 'layout', disabled: noTab, run: () => tabCmd('toggleResults') },
+    { id: 'share', group: 'Query', label: 'Share this connection with Claude…', icon: 'sparkle', disabled: noTab, run: () => tabCmd('share') },
+    { id: 'saved', group: 'Query', label: 'Saved queries', keys: 'Ctrl+P', icon: 'starFull', run: () => setShowSaved(true) },
+    { id: 'history', group: 'Query', label: 'History', icon: 'history', run: () => setShowHistory((v) => !v) },
+    { id: 'newtab', group: 'Tabs', label: 'New query tab', keys: 'Ctrl+E', icon: 'add', run: () => openTab(currentConnId ?? null) },
+    { id: 'closetab', group: 'Tabs', label: 'Close tab', keys: 'Ctrl+W', icon: 'close', disabled: noTab, run: () => activeTabId && closeTab(activeTabId) },
+    { id: 'rename', group: 'Tabs', label: 'Rename tab', icon: 'edit', disabled: noTab, run: () => { const t = tabs.find((x) => x.id === activeTabId); if (t) setRenaming({ id: t.id, text: t.title }); } },
+    { id: 'open', group: 'File', label: 'Open .sql file…', keys: 'Ctrl+O', icon: 'goToFile', run: () => openFile() },
+    { id: 'save', group: 'File', label: 'Save to .sql file', keys: 'Ctrl+S', icon: 'save', disabled: noTab, run: () => saveFile(false) },
+    { id: 'saveas', group: 'File', label: 'Save as…', keys: 'Ctrl+Shift+S', icon: 'save', disabled: noTab, run: () => saveFile(true) },
+    { id: 'newconn', group: 'Connections', label: 'New connection', icon: 'plug', run: () => { setNewFolder(undefined); setEditing('new'); } },
+    { id: 'import', group: 'Connections', label: 'Import connections…', icon: 'cloudDownload', run: () => importConnections() },
+    { id: 'export', group: 'Connections', label: 'Export connections…', icon: 'export', run: () => setShowExport(true) },
+    { id: 'ssh', group: 'Connections', label: 'SSH profiles', icon: 'server', run: () => setProfilesDialog({}) },
+    { id: 'sidebar', group: 'View', label: 'Hide / show the connections panel', keys: 'Ctrl+B', icon: 'layout', run: () => setSidebarOpen((v) => !v) },
+    ...([100, 200, 500, 1000, 5000, 0] as const).map((n): Command => ({ id: 'rows' + n, group: 'Rows', label: `Rows per SELECT: ${n ? n.toLocaleString() : 'All'}`, run: () => setRows(n) })),
+    { id: 'zoomin', group: 'View', label: 'Zoom in', keys: 'Ctrl+=', icon: 'zoomIn', run: () => api.zoom('in') },
+    { id: 'zoomout', group: 'View', label: 'Zoom out', keys: 'Ctrl+-', icon: 'zoomOut', run: () => api.zoom('out') },
+    { id: 'zoomreset', group: 'View', label: 'Reset zoom', keys: 'Ctrl+0', run: () => api.zoom('reset') },
+    { id: 'theme-system', group: 'View', label: 'Theme: System', icon: 'colorMode', run: () => changeTheme('system') },
+    { id: 'theme-light', group: 'View', label: 'Theme: Light', icon: 'colorMode', run: () => changeTheme('light') },
+    { id: 'theme-dark', group: 'View', label: 'Theme: Dark', icon: 'colorMode', run: () => changeTheme('dark') },
+    { id: 'settings', group: 'App', label: 'Settings', icon: 'gear', run: () => setShowSettings(true) },
+    { id: 'shortcuts', group: 'App', label: 'Keyboard shortcuts', keys: 'F1', icon: 'keyboard', run: () => setShowShortcuts(true) },
+    { id: 'update', group: 'App', label: 'Check for updates', icon: 'cloudDownload', run: () => { api.update.check(); setStatus('Checking for updates…'); } },
+  ];
+  const menuItems: MenuItem[] = [
+    { label: 'Open .sql file…', hint: 'Ctrl+O', icon: 'goToFile', onClick: () => openFile() },
+    { label: 'Save to .sql file', hint: 'Ctrl+S', icon: 'save', disabled: noTab, onClick: () => saveFile(false) },
+    { label: 'Save as…', hint: 'Ctrl+Shift+S', disabled: noTab, onClick: () => saveFile(true) },
+    { label: 'SSH profiles', icon: 'server', sep: true, onClick: () => setProfilesDialog({}) },
+    { label: 'Settings', icon: 'gear', onClick: () => setShowSettings(true) },
+    { label: 'Keyboard shortcuts', hint: 'F1', icon: 'keyboard', onClick: () => setShowShortcuts(true) },
+    { label: 'Command palette', hint: 'Ctrl+Shift+P', icon: 'search', onClick: () => setShowPalette(true) },
+    { label: `Zoom in (now ${zoomPct}%)`, hint: 'Ctrl+=', icon: 'zoomIn', sep: true, onClick: () => api.zoom('in') },
+    { label: 'Zoom out', hint: 'Ctrl+-', icon: 'zoomOut', onClick: () => api.zoom('out') },
+    { label: 'Reset zoom', hint: 'Ctrl+0', onClick: () => api.zoom('reset') },
+    { label: `Theme: ${THEME_LABEL[theme].replace(/^\S+\s/, '')} → ${THEME_LABEL[THEME_NEXT[theme]].replace(/^\S+\s/, '')}`, icon: 'colorMode', onClick: () => changeTheme(THEME_NEXT[theme]) },
+    { label: 'Check for updates', icon: 'cloudDownload', sep: true, onClick: () => { api.update.check(); setStatus('Checking for updates…'); } },
+  ];
+
+  async function importConnections() {
+    try {
+      const p = await unwrap(api.connections.importPreview());
+      if (p) setImportPreview(p);
+    } catch (e) {
+      setAlert({ title: 'Import failed', text: errorText(e) });
+    }
+  }
+
   const insertIntoEditor = (text: string) => {
     if (activeTabId) editors.current.get(activeTabId)?.insert(text);
   };
@@ -375,22 +459,13 @@ export function App() {
         <button className={'sidebar-toggle' + (sidebarOpen ? ' active' : '')} onClick={() => setSidebarOpen((v) => !v)}
           title={(sidebarOpen ? 'Hide' : 'Show') + ' the connections panel (Ctrl+B)'}>☰</button>
         <span className="brand">Rowlight</span>
-        <button onClick={() => openTab(currentConnId ?? null)} title={`New query tab for ${connById(currentConnId ?? null)?.name ?? "the selected connection"} (Ctrl+E). For another connection: click it on the left, or its SQL button`}>+ Query tab</button>
-        <button onClick={openFile} title="Open a .sql file (Ctrl+O)">Open…</button>
-        <button onClick={() => saveFile(false)} disabled={!activeTabId} title="Save to a .sql file (Ctrl+S, Ctrl+Shift+S = Save as)">Save</button>
-        <button className={showHistory ? 'active' : ''} onClick={() => setShowHistory((v) => !v)}>History</button>
-        <button onClick={() => setProfilesDialog({})} title="Saved SSH bastions shared by many connections">SSH profiles</button>
-        <button onClick={() => setShowSaved(true)} title="Saved queries: find one by typing a few words (Ctrl+P)">★ Saved</button>
-        <button onClick={() => setShowShortcuts(true)} title="Keyboard shortcuts (F1)">⌨ Shortcuts</button>
-        <button onClick={() => setShowSettings(true)}>Settings</button>
+        <button onClick={() => openTab(currentConnId ?? null)} title={`New query tab for ${connById(currentConnId ?? null)?.name ?? "the selected connection"} (Ctrl+E). For another connection: click it on the left, or its SQL button`}><Icon name="add" /><span>Query tab</span></button>
+        <button onClick={() => setShowSaved(true)} title="Saved queries: find one by typing a few words (Ctrl+P)"><Icon name="starFull" /><span>Saved</span></button>
+        <button className={showHistory ? 'active' : ''} onClick={() => setShowHistory((v) => !v)} title="Queries you ran on this connection"><Icon name="history" /><span>History</span></button>
+        <MenuButton title="More: open / save files, SSH profiles, settings, shortcuts, zoom, theme" items={menuItems}><Icon name="menu" /><span>Menu</span></MenuButton>
         <span className="spacer" />
-        <span className="muted small">Auto-LIMIT: {settings.selectLimit || 'off'}</span>
-        <span className="zoom-ctl" title="Zoom: Ctrl + / Ctrl − / Ctrl 0, or Ctrl + mouse wheel">
-          <button onClick={() => api.zoom('out')}>A−</button>
-          <button onClick={() => api.zoom('reset')} title="Reset to 100%">{zoomPct}%</button>
-          <button onClick={() => api.zoom('in')}>A+</button>
-        </span>
-        <button title="Theme: click to switch System → Light → Dark" onClick={() => changeTheme(THEME_NEXT[theme])}>{THEME_LABEL[theme]}</button>
+        <button className="palette-btn" onClick={() => setShowPalette(true)} title="Command palette: type any action (Ctrl+Shift+P)"><Icon name="search" /><span>Type an action…</span><kbd>Ctrl+Shift+P</kbd></button>
+        <button className="icon-btn" title={`Theme: ${theme} (click: System → Light → Dark)`} onClick={() => changeTheme(THEME_NEXT[theme])}><Icon name="colorMode" /></button>
       </div>
       <UpdateBar />
       <div className="main">
@@ -406,14 +481,7 @@ export function App() {
           onDisconnect={disconnect}
           onNew={(folder) => { setNewFolder(folder); setEditing('new'); }}
           onExport={() => setShowExport(true)}
-          onImport={async () => {
-            try {
-              const p = await unwrap(api.connections.importPreview());
-              if (p) setImportPreview(p);
-            } catch (e) {
-              setAlert({ title: 'Import failed', text: errorText(e) });
-            }
-          }}
+          onImport={importConnections}
           onEdit={(c) => setEditing(c)}
           onDelete={deleteConnection}
           onNewTab={(id) => openTab(id)}
@@ -440,7 +508,17 @@ export function App() {
                   onClick={() => { setActiveTabId(t.id); setActiveConnId(t.connId); }}
                   onAuxClick={(e) => e.button === 1 && closeTab(t.id)}>
                   <span className={'dot ' + (sessions[t.connId] ? 'on' : 'off')} />
-                  <span title={t.filePath ?? undefined}>{t.title}{dirty[t.id] ? ' •' : ''}</span>
+                  {renaming?.id === t.id ? (
+                    <input className="tab-rename" autoFocus value={renaming.text} onFocus={(e) => e.target.select()}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setRenaming({ ...renaming, text: e.target.value })}
+                      onBlur={() => finishRename(true)}
+                      onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') finishRename(true); if (e.key === 'Escape') finishRename(false); }} />
+                  ) : (
+                    <span title={(t.filePath ?? conn?.name ?? '') + ' · double-click to rename'} onDoubleClick={(e) => { e.stopPropagation(); setRenaming({ id: t.id, text: t.title }); }}>
+                      {t.title}{dirty[t.id] ? ' •' : ''}
+                    </span>
+                  )}
                   <button className="tab-close" onClick={(e) => { e.stopPropagation(); closeTab(t.id); }}>×</button>
                 </div>
               );
@@ -448,11 +526,20 @@ export function App() {
           </div>
           <div className="tab-content">
             {tabs.length === 0 && (
-              <div className="empty">
+              <div className="empty welcome">
                 <h2>Rowlight</h2>
-                <p>1. Add a connection with <b>+ New</b> in the sidebar (SSH tunnel optional).</p>
-                <p>2. Click <b>Connect</b>. A query tab opens automatically.</p>
-                <p>Ctrl+E new tab · Ctrl+Enter run · Ctrl+R hide/show results · Ctrl+W close tab · Ctrl+S save · F1 all shortcuts</p>
+                {connections.length ? (
+                  <p>Click <b>Connect</b> on a connection on the left (or double-click it). A query tab opens.</p>
+                ) : (
+                  <p>Start by adding a connection, or import the connections a colleague exported.</p>
+                )}
+                <div className="welcome-actions">
+                  <button className="primary" onClick={() => { setNewFolder(undefined); setEditing('new'); }}><Icon name="plug" /><span>New connection</span></button>
+                  <button onClick={importConnections}><Icon name="cloudDownload" /><span>Import connections…</span></button>
+                  <button onClick={() => setShowPalette(true)}><Icon name="search" /><span>All actions</span></button>
+                  <button onClick={() => setShowShortcuts(true)}><Icon name="keyboard" /><span>Shortcuts &amp; how-to</span></button>
+                </div>
+                <p className="muted small">Ctrl+Enter run · Ctrl+E new tab · Ctrl+P saved queries · Ctrl+Shift+P all actions · F1 shortcuts</p>
               </div>
             )}
             {tabs.map((t) => {
@@ -477,6 +564,7 @@ export function App() {
                   connections={connections}
                   sessions={sessions}
                   onConnect={(id) => connect(id, undefined, true)}
+                  onAutoTitle={(table) => autoTitle(t.id, table)}
                   rowLimit={settings.selectLimit}
                   onRowLimit={async (n) => {
                     try { const saved = await unwrap(api.settings.save({ ...settings, selectLimit: n })); setSettings(saved); }
@@ -498,9 +586,22 @@ export function App() {
         )}
       </div>
       <div className="statusbar">
-        <span>{status}</span>
+        <span className="status-msg">{status}</span>
         <span className="spacer" />
-        <span>{Object.keys(sessions).length} connected</span>
+        {activeTab && (() => {
+          const c = connById(activeTab.connId);
+          const s = sessions[activeTab.connId];
+          const ro = s?.readOnly ?? c?.readOnly;
+          return <>
+            <span className="status-item" title="Connection of the current tab">
+              <span className={'dot ' + (s ? 'on' : 'off')} /> {c?.name ?? ''}
+            </span>
+            {s?.currentDatabase && <span className="status-item" title="Default database of the connection"><Icon name="database" /> {s.currentDatabase}</span>}
+            <span className={'status-item ' + (ro ? 'ro' : 'rw')} title={ro ? 'Read-only: writes are blocked' : 'Writes allowed'}><Icon name={ro ? 'lock' : 'unlock'} /> {ro ? 'Read-only' : 'Writes allowed'}</span>
+            <span className="status-item" title="Rows a SELECT returns at first (Rows ▾ in the toolbar)">Rows {settings.selectLimit ? settings.selectLimit.toLocaleString() : 'all'}</span>
+          </>;
+        })()}
+        <span className="status-item">{Object.keys(sessions).length} connected</span>
       </div>
 
       {editing && (
@@ -569,6 +670,7 @@ export function App() {
           onDone={async (msg) => { setImportPreview(null); setStatus(msg); await reloadConnections(); }} />
       )}
       {showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)} />}
+      {showPalette && <CommandPalette commands={commands} onClose={() => setShowPalette(false)} />}
       {showSaved && (
         <SavedQueriesDialog
           connName={connById(currentConnId ?? null)?.name ?? null}
