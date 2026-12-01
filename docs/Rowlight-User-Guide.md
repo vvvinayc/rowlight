@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.15.4. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.16.0. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -46,6 +46,7 @@ Press **F1** in the app at any time for the full keyboard shortcut list with sho
 | Password | Saved encrypted, or tick **Ask password every time**. |
 | Read-only | On by default for names containing PROD or DR. |
 | Colour | **A** = automatic from the name, **∅** = no colour, or pick one. |
+| Folder | `Client / Product`, e.g. `KGFS / LP`. Proposed from the name; change it if you like. |
 | Compare with | Partner connection for **⇄ Compare** (e.g. LP ↔ DR). |
 | SSH tunnel | Connect through a bastion host: password or key; can use a saved **SSH profile**. |
 
@@ -62,6 +63,18 @@ Press **F1** in the app at any time for the full keyboard shortcut list with sho
 Expand a connection to see databases → tables → columns. Click a table to open `SELECT * FROM table` in a new tab. The **ⓘ** next to a table shows its details (columns, keys, indexes). The search box at the top finds tables in **all** databases.
 
 ## 3. Working with several connections
+
+### Folders
+- **Every connection is in a folder: client first, then product.**
+  - The client is the word shared with other connections (`KGFS`).
+  - The product is any other word left (`LP`, `Perdix`).
+  - Environment words (Prod, DR, UAT, Preprod…) are ignored.
+  - Example: `KGFS LP Production` → **KGFS / LP**; `KGFS DR` → **KGFS**.
+- **New connections:** the **Folder** field is pre-filled; change it before saving. Existing connections were sorted once; after that Rowlight never moves a connection by itself.
+- **Moving and renaming:** right-click a connection → **Move to folder…** (type `KGFS` for client level only, or `KGFS / LP`). Right-click a folder → **Rename folder…**. Click a folder to open or close it (remembered).
+- **Order inside a folder:** Production, DR, UAT, Preprod, Dev. The folder shows how many are connected.
+
+### Tabs
 
 - **Tabs per connection:** each tab belongs to one connection; its name shows in the tab title.
 - **Click a connection on the left** to go to its last-used tab (one opens if it has none). **Ctrl+E** or **+ Query tab** then opens more tabs for that connection. The **SQL** button on a connection always opens a new tab for it.
@@ -114,9 +127,10 @@ Suggestions work offline (no AI) and appear as you type, or with **Ctrl+Space**.
 | Cancel | **■ Cancel** |
 | Hide / show results | **Ctrl+R** or **▾ Hide** |
 
-- **Auto-LIMIT:** SELECTs without a limit get `LIMIT 1000` (setting). More rows load when you scroll to the bottom, or with **↓ Load next 1000 rows**.
+- **Rows ▾** in the query toolbar sets how many rows a SELECT returns at first: 100, 200, 500, 1000, 5000 or **All**. It applies to every tab (Settings shows the same value). **All** asks first, because big tables can return millions of rows.
+- **After a limited result:** **↓ 200 more** loads the next page (also when you scroll to the bottom), and **All rows** loads the rest (it asks after 100,000 rows).
 - **Results layout:** **Stacked** (default: every result one below the other, like SSMS) or **Tabs** (one tab per result). The choice is remembered.
-- **Messages** shows each statement's time, row count and errors.
+- **Messages** shows each statement's time, row count and errors. After `UPDATE` / `DELETE` / `INSERT` it shows what changed (`UPDATE financialForms.x ap · 29 rows affected`), the whole statement from its first line, and **Copy SQL**. The results header says *29 rows affected* instead of *0 rows*.
 - **DB list** in the toolbar switches the database of the tab.
 - **History** (top bar): every query you ran on this connection, searchable; click to insert it.
 
@@ -183,7 +197,15 @@ Write `where loan_id = :loan` and run. A box asks for `:loan` and shows exactly 
 
 **Totals bar:** select several cells and the bar below the grid shows **Count, Sum, Avg, Min, Max**, like Excel (also for decimals stored as text). Click a number to copy it.
 
-**Export:** **Export CSV** / **Export Excel** saves the shown rows (after filters and sort).
+**Pivot (⊞ Pivot):** like an Excel pivot table, without leaving Rowlight.
+- **Rows:** group by a column (e.g. `status`), optionally **then by** a second one.
+- **Columns:** spread a column's values into columns (e.g. `schedule_impact_type`), or none.
+- **Values:** Count, Sum, Average, Min or Max of a column (e.g. Sum of `principal_balance`).
+- Totals per row and a Total row. The pivot is a normal grid: copy, export, filter.
+- It uses the rows shown (after filters). If the result was limited, the note says so: **Load all rows**, or **Open as SQL** for the same pivot as a `GROUP BY` query on the whole table.
+- **✕ Rows view** goes back.
+
+**Export:** **Export CSV** / **Export Excel** saves the shown rows (after filters and sort). With a row limit, load all rows first.
 
 **Generate SQL…:** `INSERT`, `UPDATE` or `DELETE` statements for the selected rows (or all shown rows), with **Copy** and **Open in new tab**. Nothing is run, so it also works on read-only connections.
 
@@ -253,7 +275,7 @@ Run the same query on two connections and see the differences.
 
 ## 17. Settings
 
-- **Auto-LIMIT** for SELECTs (0 = off).
+- **Auto-LIMIT** for SELECTs (0 = off): the same value as **Rows ▾** in the query toolbar.
 - **Updates:** automatic or manual, **Check for updates now**.
 - **Smart features** (each can be switched off; **All off** switches all of them off):
   - clause-aware suggestions;

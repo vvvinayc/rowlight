@@ -3,6 +3,7 @@
 import React, { useEffect, useReducer, useRef, useState } from 'react';
 import type { ConnectionConfig, SessionInfo } from '../../shared/types';
 import { colorOf } from '../../shared/defaults';
+import { envRank, splitFolder } from '../../shared/folders';
 import { errorText } from '../api';
 import { metaCache, subscribe } from '../metaCache';
 
@@ -24,6 +25,10 @@ interface Props {
   onOpenTable(connId: string, db: string, table: string): void;
   onTableDetails(connId: string, db: string, table: string): void;
   onInsert(text: string): void;
+  /** Move a connection to another folder ("Client / Product"). */
+  onSetFolder(c: ConnectionConfig, folder: string): void;
+  /** Rename a folder: every connection in it (and its sub-folders) moves. */
+  onRenameFolder(from: string, to: string): void;
 }
 
 export function Sidebar(p: Props) {
@@ -31,6 +36,19 @@ export function Sidebar(p: Props) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // Folders: collapsed ones are remembered (not sensitive, so plain browser storage).
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem('rowlight.foldersCollapsed') ?? '[]')); } catch { return new Set(); }
+  });
+  const toggleFolder = (key: string) => setCollapsed((c) => {
+    const n = new Set(c);
+    if (n.has(key)) n.delete(key); else n.add(key);
+    try { localStorage.setItem('rowlight.foldersCollapsed', JSON.stringify([...n])); } catch { /* ignore */ }
+    return n;
+  });
+  const [folderMenu, setFolderMenu] = useState<{ x: number; y: number; conn?: ConnectionConfig; folder?: string } | null>(null);
+  const [folderAsk, setFolderAsk] = useState<{ title: string; value: string; onOk(v: string): void } | null>(null);
+  const allFolders = [...new Set(p.connections.map((c) => (c.folder ?? '').trim()).filter(Boolean))].sort();
   useEffect(() => subscribe(rerender), []);
 
   const q = search.trim().toLowerCase();
@@ -88,13 +106,92 @@ export function Sidebar(p: Props) {
       <input className="sidebar-search" placeholder="Search tables in all databases…" value={search} onChange={(e) => setSearch(e.target.value)} />
       <div className="tree">
         {p.connections.length === 0 && <div className="muted pad">No connections yet. Click “+ New”.</div>}
-        {p.connections.map((c) => {
+        {(() => {
+          // Folder tree: Client → (Product) → connections, ordered Production, DR, UAT, Preprod, Dev.
+          const tree = new Map<string, Map<string, ConnectionConfig[]>>();
+          for (const c of p.connections) {
+            const [top, sub] = splitFolder(c.folder);
+            if (!tree.has(top)) tree.set(top, new Map());
+            const t = tree.get(top)!;
+            if (!t.has(sub)) t.set(sub, []);
+            t.get(sub)!.push(c);
+          }
+          const byEnv = (a: ConnectionConfig, b: ConnectionConfig) => envRank(a.name) - envRank(b.name) || a.name.localeCompare(b.name);
+          const head = (key: string, label: string, list: ConnectionConfig[], indent: number, folderPath: string) => {
+            const on = list.filter((c) => p.sessions[c.id]).length;
+            return (
+              <div key={'f:' + key} className="node folder" style={{ paddingLeft: 6 + indent }}
+                onClick={() => toggleFolder(key)}
+                onContextMenu={(e) => { e.preventDefault(); setFolderMenu({ x: e.clientX, y: e.clientY, folder: folderPath }); }}
+                title="Click: open / close · Right-click: rename">
+                <span className="twisty">{collapsed.has(key) ? '▸' : '▾'}</span>
+                <span className="icon">📁</span>
+                <span className="label">{label}</span>
+                <span className="muted small">{on ? `${on} connected · ` : ''}{list.length}</span>
+              </div>
+            );
+          };
+          const out: React.ReactNode[] = [];
+          for (const top of [...tree.keys()].sort((a, b) => (a === 'Other' ? 1 : b === 'Other' ? -1 : a.localeCompare(b)))) {
+            const subs = tree.get(top)!;
+            const all = [...subs.values()].flat();
+            out.push(head('F:' + top, top, all, 0, top));
+            if (collapsed.has('F:' + top)) continue;
+            for (const sub of [...subs.keys()].filter(Boolean).sort()) {
+              const key = 'F:' + top + ' / ' + sub;
+              out.push(head(key, sub, subs.get(sub)!, 14, top + ' / ' + sub));
+              if (!collapsed.has(key)) out.push(...[...subs.get(sub)!].sort(byEnv).map((c) => renderConn(c, 24)));
+            }
+            out.push(...[...(subs.get('') ?? [])].sort(byEnv).map((c) => renderConn(c, 12)));
+          }
+          return out;
+        })()}
+        {folderMenu && (
+          <div className="ctx-backdrop" onMouseDown={() => setFolderMenu(null)} onContextMenu={(e) => { e.preventDefault(); setFolderMenu(null); }}>
+            <div className="ctx-menu" style={{ left: folderMenu.x, top: folderMenu.y }} onMouseDown={(e) => e.stopPropagation()}>
+              {folderMenu.conn && (() => {
+                const c = folderMenu.conn;
+                return <>
+                  <button className="ctx-item" onClick={() => { setFolderMenu(null); setFolderAsk({ title: `Move “${c.name}” to folder`, value: c.folder ?? '', onOk: (v) => p.onSetFolder(c, v) }); }}>📁 Move to folder…</button>
+                  <button className="ctx-item" onClick={() => { setFolderMenu(null); p.onEdit(c); }}>✎ Edit connection</button>
+                </>;
+              })()}
+              {folderMenu.folder && (() => {
+                const f = folderMenu.folder;
+                return <button className="ctx-item" onClick={() => { setFolderMenu(null); setFolderAsk({ title: `Rename folder “${f}”`, value: f, onOk: (v) => p.onRenameFolder(f, v) }); }}>✎ Rename folder…</button>;
+              })()}
+            </div>
+          </div>
+        )}
+        {folderAsk && (
+          <div className="modal-backdrop" onMouseDown={() => setFolderAsk(null)}>
+            <form className="modal folder-ask" onMouseDown={(e) => e.stopPropagation()}
+              onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setFolderAsk(null); } }}
+              onSubmit={(e) => { e.preventDefault(); const v = folderAsk.value.trim(); if (v) folderAsk.onOk(v); setFolderAsk(null); }}>
+              <h3>{folderAsk.title}</h3>
+              <input autoFocus list="rowlight-folders" value={folderAsk.value} onFocus={(e) => e.target.select()}
+                onChange={(e) => setFolderAsk({ ...folderAsk, value: e.target.value })} placeholder="Client / Product, e.g. KGFS / LP" />
+              <datalist id="rowlight-folders">{allFolders.map((f) => <option key={f} value={f} />)}</datalist>
+              <div className="muted small">Use “/” for a sub-folder: <code>KGFS / LP</code>. Just <code>KGFS</code> keeps it at the client level.</div>
+              <div className="modal-actions"><span className="spacer" />
+                <button type="button" onClick={() => setFolderAsk(null)}>Cancel</button>
+                <button type="submit" className="primary">OK</button>
+              </div>
+            </form>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  function renderConn(c: ConnectionConfig, indent: number) {
           const s = p.sessions[c.id];
           const ckey = 'c:' + c.id;
           const isOpen = !!s && open.has(ckey);
           const dbs = s ? metaCache.peekDatabases(c.id) : undefined;
           return (
-            <div key={c.id}>
+            <div key={c.id} style={{ marginLeft: indent }}
+              onContextMenu={(e) => { if ((e.target as HTMLElement).closest('.node.conn')) { e.preventDefault(); setFolderMenu({ x: e.clientX, y: e.clientY, conn: c }); } }}>
               <div className={'node conn' + (p.activeConnId === c.id ? ' active' : '')}
                 style={{ boxShadow: colorOf(c) ? `inset 4px 0 0 ${colorOf(c)}` : undefined }}
                 onClick={() => { p.onSelect(c.id); if (s) toggle(ckey); }}
@@ -169,8 +266,5 @@ export function Sidebar(p: Props) {
               })}
             </div>
           );
-        })}
-      </div>
-    </div>
-  );
+  }
 }

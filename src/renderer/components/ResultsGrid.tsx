@@ -7,6 +7,7 @@ import { api, errorText, unwrap } from '../api';
 import type { GridEditApi, SqlKind } from './useRowEdits';
 import type { ChangeSet } from '../../shared/types';
 import { jsonError, jsonTopLevel, looksLikeJson, prettyJson } from '../../shared/jsonFormat';
+import { PivotPanel } from './PivotPanel';
 
 const ROW_H = 24;
 const ROWNUM_W = 56;
@@ -31,6 +32,13 @@ interface Props {
   /** Rows fetched per page (the auto-LIMIT), shown on the button. */
   pageSize?: number;
   onLoadMore?(): void;
+  /** Loads every remaining row of a limited result. */
+  onLoadAll?(): void;
+  /** The statement behind this result and its dialect (for Pivot → Copy as SQL). */
+  sql?: string;
+  dialect?: 'mysql' | 'mssql';
+  /** false: no Pivot button (the pivot result itself). */
+  pivot?: boolean;
   /** Turns a change set into readable SQL (no execution). Present when the result maps to one table. */
   onPreviewSql?(cs: ChangeSet): Promise<string[]>;
   /** Opens generated SQL in a new query tab. */
@@ -134,13 +142,14 @@ interface InnerProps extends Props {
   onToggleJson(c: number): void;
 }
 
-function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdit, editNote, hasMore, loadingMore, pageSize, onLoadMore, onPreviewSql, onOpenSql, getCell, jsonCols, expanded, baseIndex, onToggleJson }: InnerProps) {
+function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdit, editNote, hasMore, loadingMore, pageSize, onLoadMore, onLoadAll, sql, dialect, pivot = true, onPreviewSql, onOpenSql, getCell, jsonCols, expanded, baseIndex, onToggleJson }: InnerProps) {
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null);
   const [filters, setFilters] = useState<string[]>(() => columns.map(() => ''));
   const [quick, setQuick] = useState('');
   /** Right-click → Filter = value / Exclude value (exact match, NULL included). */
   const [valueFilters, setValueFilters] = useState<{ c: number; value: string | null; neg: boolean }[]>([]);
   const [menu, setMenu] = useState<{ x: number; y: number; r: number; c: number } | null>(null);
+  const [pivotOpen, setPivotOpen] = useState(false);
   const val = (r: number, c: number) => (getCell ? getCell(r, c) : edit ? edit.value(r, c) : rows[r][c]);
   const [widths, setWidths] = useState<number[]>(() => initialWidths(columns, rows.length, val));
   const [anchor, setAnchor] = useState<Cell | null>(null);
@@ -433,6 +442,10 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
   }
 
   const filtered = view.length !== rows.length;
+  // Pivot input: the shown rows as values; rebuilt only when the rows / filters change, not on every redraw.
+  const pivotData = useMemo(() => (pivotOpen ? view.map((r) => columns.map((_, c) => val(r, c))) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pivotOpen, view, columns, getCell, edit, rows.length]);
 
   // Totals bar: Count / Sum / Avg / Min / Max of the selected cells (like Excel's status bar).
   const totals = useMemo(() => {
@@ -456,10 +469,17 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
   const copyValue = async (label: string, text: string) => { await api.copyText(text); onStatus?.(`${label} copied: ${text}`); };
 
   return (
-    <div className="grid-wrap">
+    <div className={'grid-wrap' + (pivotOpen ? ' pivoting' : '')}>
       <div className="grid-toolbar">
         <input className="grid-quick" placeholder="Filter all columns…" value={quick} onChange={(e) => setQuick(e.target.value)} />
         <span className="muted">{filtered ? `${view.length.toLocaleString()} of ${rows.length.toLocaleString()} rows` : `${rows.length.toLocaleString()} rows`}</span>
+        {hasMore && (
+          <span className="limit-more">
+            <span className="muted small">(limit)</span>
+            <button className="link" disabled={loadingMore} onClick={() => onLoadMore?.()} title="Load the next page of rows">↓ {pageSize ? pageSize.toLocaleString() + ' more' : 'more'}</button>
+            {onLoadAll && <button className="link" disabled={loadingMore} onClick={() => onLoadAll()} title="Load every remaining row of this result">All rows</button>}
+          </span>
+        )}
         {valueFilters.map((f, i) => (
           <span key={i} className={'value-chip' + (f.neg ? ' neg' : '')} title="Right-click a cell to add more">
             {columns[f.c]} {f.neg ? (f.value === null ? 'is not NULL' : '≠') : (f.value === null ? 'is NULL' : '=')} {f.value === null ? '' : f.value.length > 24 ? f.value.slice(0, 24) + '…' : f.value}
@@ -487,11 +507,16 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
             <option value="delete">DELETE statements</option>
           </select>
         )}
+        {pivot && <button className={pivotOpen ? 'active' : ''} onClick={() => setPivotOpen((v) => !v)} title="Pivot (like Excel): count / sum by status, type… of the rows shown">⊞ Pivot</button>}
         <span className="spacer" />
         {editNote && <span className={'edit-note small' + (editable ? ' on' : '')} title={editNote}>{editNote}</span>}
         <button onClick={() => doExport('csv')}>Export CSV</button>
         <button onClick={() => doExport('xlsx')}>Export Excel</button>
       </div>
+      {pivotOpen && (
+        <PivotPanel columns={columns} data={pivotData} limited={!!hasMore} loading={loadingMore}
+          onLoadAll={onLoadAll} sql={sql} dialect={dialect} onStatus={onStatus} onOpenSql={onOpenSql} onClose={() => setPivotOpen(false)} />
+      )}
       <div className="grid-scroll" ref={scrollRef} tabIndex={0} onKeyDown={onKeyDown}
         onScroll={(e) => {
           const el = e.target as HTMLDivElement;

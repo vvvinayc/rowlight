@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import type { ConnectionConfig, Secrets, SshProfile } from '../../shared/types';
+import { autoFolder } from '../../shared/folders';
 import { CONNECTION_COLORS, DEFAULT_PORTS, defaultColorForName, defaultReadOnlyForName } from '../../shared/defaults';
 import { api, ApiError, errorText, unwrap } from '../api';
 
@@ -32,6 +33,9 @@ export function ConnectionDialog({ initial, profiles, connections = [], onManage
   const profile = c.ssh.enabled && c.ssh.profileId ? profiles.find((p) => p.id === c.ssh.profileId) : undefined;
   const [secrets, setSecrets] = useState<Secrets>({});
   const [readOnlyTouched, setReadOnlyTouched] = useState(!!initial);
+  // New connection: the folder follows the name ("KGFS LP Production" → "KGFS / LP") until the user types one.
+  const [folderTouched, setFolderTouched] = useState(!!initial?.folder);
+  const otherNames = connections.filter((x) => x.id !== initial?.id).map((x) => x.name);
   const [status, setStatus] = useState<{ kind: 'ok' | 'err' | 'busy'; text: string } | null>(null);
 
   const set = (patch: Partial<ConnectionConfig>) => setC((x) => ({ ...x, ...patch }));
@@ -39,7 +43,7 @@ export function ConnectionDialog({ initial, profiles, connections = [], onManage
   const saved = initial?.hasSaved;
 
   function onName(name: string) {
-    set(readOnlyTouched ? { name } : { name, readOnly: defaultReadOnlyForName(name) });
+    set({ ...(readOnlyTouched ? { name } : { name, readOnly: defaultReadOnlyForName(name) }), ...(folderTouched ? {} : { folder: autoFolder(name, otherNames) }) });
   }
 
   function validate(): string | null {
@@ -164,6 +168,17 @@ export function ConnectionDialog({ initial, profiles, connections = [], onManage
                 style={{ background: hex }} onClick={() => set({ color: name })} />
             ))}
             <span className="muted small">{c.color ? 'shown on tabs and the toolbar' : 'A = automatic: PROD red, DR orange, UAT / staging yellow, dev green'}</span>
+          </div>
+
+          <div className="row2">
+            <label className="grow">Folder
+              <input list="rowlight-dialog-folders" value={c.folder ?? ''} placeholder={autoFolder(c.name, otherNames)}
+                onChange={(e) => { setFolderTouched(true); set({ folder: e.target.value }); }} />
+              <datalist id="rowlight-dialog-folders">
+                {[...new Set(connections.map((x) => (x.folder ?? '').trim()).filter(Boolean))].sort().map((f) => <option key={f} value={f} />)}
+              </datalist>
+            </label>
+            <span className="muted small align-end">Client / Product, e.g. <code>KGFS / LP</code>. Proposed from the name; change it if you like.</span>
           </div>
 
           <div className="row2">

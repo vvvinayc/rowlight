@@ -8,6 +8,7 @@ const GROUPS: { title: string; items: [keys: string, what: string, how?: string]
     items: [
       ['Ctrl+E', 'New query tab for the connection of the current tab'],
       ['Click a connection on the left', 'Go to its tab (opens one if it has none)', "To work on two connections side by side (e.g. LP Production and DR): click DR on the left, or its SQL button, and you get a DR tab next to the LP one. Ctrl+E then opens more DR tabs. Give each connection a colour (✎ Edit → Colour) to tell the tabs apart."],
+      ['Right-click a connection', 'Move to folder… (folders: Client / Product, e.g. KGFS / LP)', "Every connection is in a folder, proposed from its name (KGFS LP Production → KGFS / LP). Right-click a folder to rename it; click it to open / close. Inside a folder: Production, DR, UAT, Preprod, Dev."],
       ['Tab colours', 'Automatic: PROD red, DR orange, UAT / staging yellow, dev green', "Comes from the connection name. To choose another colour, or none: ✎ Edit the connection → Colour (A = automatic, ∅ = no colour)."],
       ['Ctrl+W', 'Close the current tab'],
       ['Middle-click a tab', 'Close that tab'],
@@ -23,6 +24,7 @@ const GROUPS: { title: string; items: [keys: string, what: string, how?: string]
     title: 'Running queries',
     items: [
       ['Ctrl+Enter', 'Run the selection, or the statement under the cursor (it flashes). Setting off: the whole script', "Put the cursor anywhere inside a query: only that query runs. Queries are separated by ; or by an empty line. Select text to run just that."],
+      ['Rows ▾ (toolbar)', 'How many rows a SELECT returns at first: 100 … 5000 or All (applies to every tab)', "After a limited result: ↓ more loads the next page, All rows loads the rest (asks after 100,000)."],
       ['Ctrl+Shift+Enter', 'Run the whole script (also the ▶▶ Script button)', "Every query in the tab runs, one after the other; each result gets its own tab."],
       ['Ctrl+P', 'Saved queries: find one by typing a few words (also the ★ Saved button)', "Save a query with ☆ Save in the tab (or right-click → Save this query). Ctrl+P, type a few words, Enter opens it in a new tab, Ctrl+Enter opens and runs it."],
       ['⇄ Compare with …', 'Run the query under the cursor on two connections and show the differences', "Pair two connections once: ✎ Edit → Compare with (e.g. LP Production ↔ DR). The tab then has a ⇄ Compare with DR button. Changed values, rows only on one side and identical rows are shown; SELECT only. For any other connection: ▾ next to the button, or right-click → Compare with another connection…."],
@@ -113,6 +115,7 @@ const GROUPS: { title: string; items: [keys: string, what: string, how?: string]
       ['Right-click a cell', 'Filter = this value, Exclude this value, Copy value, Copy as condition', "Filter keeps only rows with that value (Exclude hides them); each filter shows as a chip above the grid with × to remove it. Copy as condition gives loan_id = '2705820' for a WHERE clause."],
       ['Click a column name', 'Sort (click again: reverse, third click: off)'],
       ['{} on a column name', 'JSON column: show each key as its own column', "Appears on columns holding JSON. The keys become columns (payload.UTR, payload.UDF20…) you can filter, sort, copy and export. Click {} again to hide them."],
+      ['⊞ Pivot', 'Pivot like Excel: Rows, Columns, Values (Count / Sum / Avg / Min / Max) with totals', "Works on the rows shown (after filters). If the result was limited, Load all rows first, or Open as SQL for a GROUP BY on the whole table. The pivot is a normal grid: copy, export, filter."],
       ['Select several cells', 'Count, Sum, Avg, Min, Max below the grid', "Like Excel's status bar. Click a number there to copy it."],
     ],
   },

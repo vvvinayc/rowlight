@@ -70,7 +70,12 @@ interface Props {
   connections: ConnectionConfig[];
   sessions: Record<string, SessionInfo>;
   onConnect(id: string): Promise<void>;
+  /** Rows a SELECT returns at first (the auto-LIMIT; 0 = all). Changed from the toolbar, applies everywhere. */
+  rowLimit: number;
+  onRowLimit(n: number): void;
 }
+
+const LIMIT_CHOICES = [100, 200, 500, 1000, 5000, 0];
 
 const COMPARE_LAST_KEY = 'rowlight.compareLast';
 function lastCompare(connId: string): string | undefined {
@@ -90,7 +95,7 @@ function flashRange(editor: monaco.editor.IStandaloneCodeEditor, model: monaco.e
   setTimeout(() => deco.clear(), 700);
 }
 
-export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onToggleReadOnly, onRegister, onStatus, onHistoryChanged, onShare, shared, onTextChange, connections, sessions, onConnect }: Props) {
+export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onToggleReadOnly, onRegister, onStatus, onHistoryChanged, onShare, shared, onTextChange, connections, sessions, onConnect, rowLimit, onRowLimit }: Props) {
   const textChangeRef = useRef(onTextChange);
   textChangeRef.current = onTextChange;
   const onStatusRef = useRef(onStatus);
@@ -189,6 +194,33 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
       rs.rows = rs.rows.concat(r.rows);
       setPaging((p) => ({ ...p, [i]: { hasMore: r.hasMore, loading: false } }));
       onStatus(r.rows.length ? `Loaded ${r.rows.length.toLocaleString()} more rows (${rs.rows.length.toLocaleString()} in total)` : 'No more rows');
+    } catch (e) {
+      setError(errorText(e));
+      setPaging((p) => ({ ...p, [i]: { hasMore: false, loading: false } }));
+    }
+  }
+
+  /** "All rows" on one result: fetch the rest in big pages (asks before going past 100,000 rows). */
+  async function loadAll(i: number) {
+    const rs = result?.results[i];
+    if (!rs || !rs.sql || !paging[i]?.hasMore || paging[i]?.loading || running) return;
+    setPaging((p) => ({ ...p, [i]: { ...p[i], loading: true } }));
+    let more = true;
+    let asked = false;
+    try {
+      while (more) {
+        const r = await unwrap(api.query.fetchMore(conn.id, tab.id, rs.sql, rs.setIndex ?? 0, rs.rows.length, 10000));
+        rs.rows = rs.rows.concat(r.rows);
+        more = r.hasMore;
+        setPaging((p) => ({ ...p, [i]: { hasMore: more, loading: more } }));
+        onStatus(`Loading all rows… ${rs.rows.length.toLocaleString()}`);
+        if (more && !asked && rs.rows.length >= 100000) {
+          asked = true;
+          if (!window.confirm(`${rs.rows.length.toLocaleString()} rows loaded and there are more. Keep loading?`)) break;
+        }
+      }
+      setPaging((p) => ({ ...p, [i]: { hasMore: more, loading: false } }));
+      onStatus(`${rs.rows.length.toLocaleString()} rows loaded${more ? ' (stopped, more available)' : ' (all)'}`);
     } catch (e) {
       setError(errorText(e));
       setPaging((p) => ({ ...p, [i]: { hasMore: false, loading: false } }));
@@ -584,6 +616,9 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
     if (l === 'tabs' && typeof view === 'number') setView(0);
   }
   const totalRows = result?.results.reduce((a, b) => a + b.rows.length, 0) ?? 0;
+  // UPDATE / DELETE / INSERT: the header shows "29 rows affected", not "0 rows".
+  const affectedRows = result?.messages.some((m) => m.affectedRows !== undefined)
+    ? result.messages.reduce((a, m) => a + (m.affectedRows ?? 0), 0) : undefined;
 
   return (
     <div className="query-tab" style={{ display: active ? 'flex' : 'none' }}>
@@ -600,6 +635,16 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
           <button onClick={() => run(undefined, 'script')} disabled={running || !connected} title="Run the whole script (Ctrl+Shift+Enter)">▶▶ Script</button>
         )}
         <button onClick={cancel} disabled={!running} title="Cancel the running query">■ Cancel</button>
+        <label className="limit-select" title="How many rows a SELECT returns at first (more load when you scroll, or with “All rows”). Applies to every tab.">Rows
+          <select value={rowLimit} onChange={(e) => {
+            const n = Number(e.target.value);
+            if (n === 0 && !window.confirm('Return ALL rows of every SELECT?\n\nOn big tables this can be millions of rows: slow, and heavy for the database and this PC. You can also keep a limit and click “All rows” on one result when you need it.')) return;
+            onRowLimit(n);
+            onStatus(n ? `Rows per SELECT: ${n.toLocaleString()} (all tabs)` : 'Rows per SELECT: all (no limit, all tabs)');
+          }}>
+            {[...new Set([...LIMIT_CHOICES, rowLimit])].sort((a, b) => (a || Infinity) - (b || Infinity)).map((n) => <option key={n} value={n}>{n ? n.toLocaleString() : 'All'}</option>)}
+          </select>
+        </label>
         <button onClick={() => saveQueryRef.current()} title="Save the query under the cursor (or the selection) with a name. Ctrl+P finds it again.">☆ Save</button>
         {partner && (
           <span className="split-btn">
@@ -652,8 +697,10 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
           <span className="spacer" />
           {result && (
             <span className="muted small">
-              {result.cancelled ? 'Cancelled · ' : ''}{totalRows.toLocaleString()} rows · {fmtMs(result.totalMs)}
-              {!stacked && current?.limitApplied ? ' · auto-LIMIT applied' : ''}
+              {result.cancelled ? 'Cancelled · ' : ''}{!result.results.length && affectedRows !== undefined
+                ? `${affectedRows.toLocaleString()} row${affectedRows === 1 ? '' : 's'} affected`
+                : `${totalRows.toLocaleString()} rows`} · {fmtMs(result.totalMs)}
+              {!stacked && current?.limitApplied && typeof view === 'number' && paging[view]?.hasMore !== false ? ' · row limit, more available' : ''}
             </span>
           )}
           <button className="results-toggle" onClick={() => setResultsOpen(!resultsOpen)}
@@ -690,7 +737,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
                   style={result.results.length === 1 ? { flex: 1 } : { height: stackedHeight(rs.rows.length) }}>
                   <div className="stacked-head">
                     <b>Result {i + 1}</b>
-                    <span className="muted">{rs.rows.length.toLocaleString()} rows{rs.limitApplied ? ' · auto-LIMIT applied' : ''}</span>
+                    <span className="muted">{rs.rows.length.toLocaleString()} rows{rs.limitApplied && paging[i]?.hasMore !== false ? ' · row limit, more available' : ''}</span>
                     {rs.sql && <code className="stacked-sql" title={rs.sql}>{rs.sql.replace(/\s+/g, ' ')}</code>}
                   </div>
                   <ResultsGrid
@@ -706,6 +753,9 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
                     loadingMore={paging[i]?.loading}
                     pageSize={rs.pageLimit}
                     onLoadMore={() => loadMore(i)}
+                    onLoadAll={() => loadAll(i)}
+                    sql={rs.sql}
+                    dialect={conn.type}
                     onPreviewSql={previewSql}
                     onOpenSql={onOpenSql}
                   />
@@ -726,20 +776,27 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
               loadingMore={typeof view === 'number' ? paging[view]?.loading : false}
               pageSize={current.pageLimit}
               onLoadMore={() => typeof view === 'number' && loadMore(view)}
+              onLoadAll={() => typeof view === 'number' && loadAll(view)}
+              sql={current.sql}
+              dialect={conn.type}
               onPreviewSql={previewSql}
               onOpenSql={onOpenSql}
             />
           ) : view === 'messages' && result ? (
-            <div className="messages">
+            <div className={'messages' + (result.messages.length === 1 ? ' single' : '')}>
               {result.messages.map((m, i) => (
                 <div key={i} className={'message ' + (m.error ? 'err' : 'ok')}>
                   <div className="msg-head">
                     <span>{m.error ? '✖' : '✔'}</span>
-                    <span>{fmtMs(m.durationMs)}</span>
+                    {writeSummary(m.sql) && <b className="msg-what">{writeSummary(m.sql)}</b>}
+                    {m.affectedRows !== undefined && <b className="msg-affected">{m.affectedRows.toLocaleString()} row{m.affectedRows === 1 ? '' : 's'} affected</b>}
                     {m.rowCount !== undefined && <span>{m.rowCount.toLocaleString()} rows</span>}
-                    {m.affectedRows !== undefined && <span>{m.affectedRows.toLocaleString()} rows affected</span>}
+                    <span>{fmtMs(m.durationMs)}</span>
+                    <span className="spacer" />
+                    <button className="link small" onClick={async () => { await api.copyText(m.sql); onStatus('Statement copied'); }}>Copy SQL</button>
                   </div>
-                  <pre className="msg-sql">{m.sql.length > 800 ? m.sql.slice(0, 800) + '…' : m.sql}</pre>
+                  {/* the whole statement, from its first line (no cut at 800 characters) */}
+                  <pre className="msg-sql">{m.sql}</pre>
                   {m.note && <div className="msg-note">{m.note}</div>}
                   {m.error && <div className="msg-err">{m.error.message}</div>}
                 </div>
@@ -791,4 +848,12 @@ function editNote(current: ResultSet, single: ResultSet | undefined, readOnly: b
 
 function fmtMs(ms: number): string {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} s`;
+}
+
+/** "UPDATE financialForms.putb_x ap" / "DELETE FROM t" / "INSERT INTO t": what a write statement touched. */
+function writeSummary(sql: string): string | null {
+  const s = sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(--|#)[^\n]*/g, ' ').trim();
+  const m = /^(UPDATE)\s+([`\w$.\[\]"]+)/i.exec(s) ?? /^(DELETE)\s+(?:\w+\s+)?FROM\s+([`\w$.\[\]"]+)/i.exec(s)
+    ?? /^(INSERT|REPLACE)\s+(?:IGNORE\s+)?INTO\s+([`\w$.\[\]"]+)/i.exec(s) ?? /^(TRUNCATE)\s+(?:TABLE\s+)?([`\w$.\[\]"]+)/i.exec(s);
+  return m ? `${m[1].toUpperCase()} ${m[2]}` : null;
 }

@@ -12,6 +12,7 @@ import { QueryTab, type EditorHandle, type TabState } from './components/QueryTa
 import { HistoryPanel } from './components/HistoryPanel';
 import { SavedQueriesDialog } from './components/SavedQueries';
 import { getPrivate, setPrivate } from './privateStore';
+import { autoFolder } from '../shared/folders';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { invalidateUsage, setSmartSettings } from './smart';
 import { ConfirmDialog, PasswordPrompt, SettingsDialog, SshPromptDialog, type PromptNeeds } from './components/Dialogs';
@@ -87,7 +88,16 @@ export function App() {
   const restored = useRef(false);
 
   const reloadConnections = useCallback(async () => {
-    setConnections(await unwrap(api.connections.list()));
+    let list = await unwrap(api.connections.list());
+    // Every connection lives in a folder. Ones without (older versions, imports) get the proposed folder once;
+    // after that only the user moves them.
+    const missing = list.filter((c) => !c.folder?.trim());
+    if (missing.length) {
+      const names = list.map((c) => c.name);
+      for (const c of missing) await api.connections.save({ ...c, folder: autoFolder(c.name, names) }, {}).catch(() => {});
+      list = await unwrap(api.connections.list());
+    }
+    setConnections(list);
   }, []);
 
   useEffect(() => {
@@ -409,6 +419,13 @@ export function App() {
           onOpenTable={openTable}
           onTableDetails={(connId, db, table) => setDetails({ connId, db, table })}
           onInsert={insertIntoEditor}
+          onSetFolder={async (c, folder) => { await api.connections.save({ ...c, folder }, {}).catch((e) => setStatus(errorText(e))); await reloadConnections(); setStatus(`Moved “${c.name}” to ${folder}`); }}
+          onRenameFolder={async (from, to) => {
+            const moved = connections.filter((c) => { const f = (c.folder ?? '').trim(); return f === from || f.startsWith(from + ' /'); });
+            for (const c of moved) await api.connections.save({ ...c, folder: to + (c.folder ?? '').trim().slice(from.length) }, {}).catch(() => {});
+            await reloadConnections();
+            setStatus(`Folder renamed: ${from} → ${to} (${moved.length} connection${moved.length === 1 ? '' : 's'})`);
+          }}
         />
         </div>
         <div className="workspace">
@@ -459,6 +476,11 @@ export function App() {
                   connections={connections}
                   sessions={sessions}
                   onConnect={(id) => connect(id, undefined, true)}
+                  rowLimit={settings.selectLimit}
+                  onRowLimit={async (n) => {
+                    try { const saved = await unwrap(api.settings.save({ ...settings, selectLimit: n })); setSettings(saved); }
+                    catch (e) { setStatus(errorText(e)); }
+                  }}
                 />
               );
             })}
