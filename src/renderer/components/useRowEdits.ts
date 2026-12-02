@@ -49,17 +49,17 @@ export function useRowEdits(baseRows: unknown[][], edit: EditInfo | undefined) {
 
   const keyOf = useCallback((r: number): RowValues => {
     const key: RowValues = {};
-    for (const k of edit!.keyColumns) key[k] = baseRows[r][edit!.columnMap.indexOf(k)];
+    for (const k of edit!.keyColumns) key[k] = baseRows[r]?.[edit!.columnMap.indexOf(k)];
     return key;
   }, [baseRows, edit]);
 
   const api: GridEditApi | undefined = useMemo(() => {
     if (!edit) return undefined;
-    const cur = (r: number, c: number) => (r < n ? (edits.get(r)?.has(c) ? edits.get(r)!.get(c) : baseRows[r][c]) : inserted[r - n]?.values[c]);
+    const cur = (r: number, c: number) => (r < n ? (edits.get(r)?.has(c) ? edits.get(r)!.get(c) : baseRows[r]?.[c]) : inserted[r - n]?.values[c]);
     const keys = new Set(edit.keyColumns);
     return {
       isEditableCol: (c) => edit.columnMap[c] != null,
-      value: (r, c) => (r < n ? (edits.get(r)?.has(c) ? edits.get(r)!.get(c) : baseRows[r][c]) : inserted[r - n]?.values[c]),
+      value: (r, c) => (r < n ? (edits.get(r)?.has(c) ? edits.get(r)!.get(c) : baseRows[r]?.[c]) : inserted[r - n]?.values[c]),
       isDirty: (r, c) => (r < n ? !!edits.get(r)?.has(c) : !!inserted[r - n]?.touched.has(c)),
       rowState: (r) => (r >= n ? 'inserted' : deleted.has(r) ? 'deleted' : undefined),
       setCell: (r, c, v) => {
@@ -74,7 +74,7 @@ export function useRowEdits(baseRows: unknown[][], edit: EditInfo | undefined) {
           const next = new Map(m);
           const cells = new Map(next.get(r) ?? []);
           // Editing back to the original value removes the change.
-          if (v === baseRows[r][c] || (v !== null && baseRows[r][c] !== null && String(v) === String(baseRows[r][c]))) cells.delete(c);
+          if (v === baseRows[r]?.[c] || (v !== null && baseRows[r]?.[c] !== null && String(v) === String(baseRows[r]?.[c]))) cells.delete(c);
           else cells.set(c, v);
           if (cells.size) next.set(r, cells);
           else next.delete(r);
@@ -134,11 +134,11 @@ export function useRowEdits(baseRows: unknown[][], edit: EditInfo | undefined) {
   const pending: PendingItem[] = useMemo(() => {
     if (!edit) return [];
     const out: PendingItem[] = [];
-    const keyText = (r: number) => edit.keyColumns.map((k) => `${k}=${fmt(baseRows[r][edit.columnMap.indexOf(k)])}`).join(', ');
+    const keyText = (r: number) => edit.keyColumns.map((k) => `${k}=${fmt(baseRows[r]?.[edit.columnMap.indexOf(k)])}`).join(', ');
     for (const r of [...deleted].sort((a, b) => a - b)) out.push({ kind: 'delete', row: r, label: `Delete row ${keyText(r)}` });
     for (const [r, cells] of [...edits].sort((a, b) => a[0] - b[0])) {
       if (deleted.has(r)) continue;
-      const parts = [...cells].map(([c, v]) => `${edit.columnMap[c]}: ${fmt(baseRows[r][c])} → ${fmt(v)}`);
+      const parts = [...cells].map(([c, v]) => `${edit.columnMap[c]}: ${fmt(baseRows[r]?.[c])} → ${fmt(v)}`);
       out.push({ kind: 'update', row: r, label: `Update ${keyText(r)} · ${parts.join(' · ')}` });
     }
     inserted.forEach((row, i) => {

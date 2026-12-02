@@ -98,7 +98,8 @@ const asText = (v: unknown) => (typeof v === 'string' ? v : v !== null && typeof
 
 export function ResultsGrid(props: Props) {
   const { columns: baseColumns, rows, resetKey, edit: editProp } = props;
-  const baseGet = (r: number, c: number) => (editProp ? editProp.value(r, c) : rows[r][c]);
+  // Cells are read defensively: for one render after a new result the row list can still be the old one.
+  const baseGet = (r: number, c: number) => (editProp ? editProp.value(r, c) : rows[r]?.[c]);
   const jsonCols = useMemo(() => jsonColumns(baseColumns, rows.length, baseGet),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [baseColumns, rows]);
@@ -158,7 +159,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
   /** Showing the rows behind a pivot cell: what they are (for the bar with "Back to pivot"). */
   const [drill, setDrill] = useState<string | null>(null);
   const colsKey = useRef(columns.join('\u0001'));
-  const val = (r: number, c: number) => (getCell ? getCell(r, c) : edit ? edit.value(r, c) : rows[r][c]);
+  const val = (r: number, c: number) => (getCell ? getCell(r, c) : edit ? edit.value(r, c) : rows[r]?.[c]);
   const [widths, setWidths] = useState<number[]>(() => initialWidths(columns, rows.length, val));
   const [anchor, setAnchor] = useState<Cell | null>(null);
   const [focus, setFocus] = useState<Cell | null>(null);
@@ -457,7 +458,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
 
   const filtered = view.length !== rows.length;
   // Pivot input: the shown rows as values; rebuilt only when the rows / filters change, not on every redraw.
-  const pivotData = useMemo(() => (pivotOpen ? view.map((r) => columns.map((_, c) => val(r, c))) : []),
+  const pivotData = useMemo(() => (pivotOpen ? view.filter((r) => r < rows.length).map((r) => columns.map((_, c) => val(r, c))) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [pivotOpen, view, columns, getCell, edit, rows.length]);
 
