@@ -536,3 +536,10 @@ button .ri + span, button .ri + b { margin-left: 5px; }
 .pivot-checklist-list label span:nth-child(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pivot-checklist-list .null { font-style: italic; opacity: .6; }
 .drill-bar { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 12px; background: color-mix(in srgb, var(--accent) 12%, transparent); border-bottom: 1px solid var(--border); }
+
+/* Tab label: "connection · table", so a tab named after its table still shows where it runs */
+.tab-label { display: inline-flex; align-items: baseline; gap: 0; min-width: 0; }
+.tab-conn { color: var(--muted); font-size: 11.5px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.tab-conn::after { content: ' · '; white-space: pre; }
+.tab-title { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.tab.active .tab-conn { color: var(--text); opacity: .75; }

@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.17.1. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.17.2. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -12,7 +12,7 @@ Press **F1** in the app at any time for the full keyboard shortcut list with sho
 - **Query toolbar:** **▶ Run** (Ctrl+Enter), run script, cancel, **Rows ▾**, format, ☆ save query, the database, the read-only switch, **⇄ Compare** (when the connection has a partner), and **⋮** for more (Share with Claude, hide results…).
 - **Command palette (Ctrl+Shift+P):** type part of any action and press Enter. For example *format*, *compare*, *rows 500*, *dark theme*, *ssh*, *new connection*.
 - **Tabs:**
-  - after a query runs, a tab is named after its main table (`loan_accounts`);
+  - after a query runs, a tab is named after its main table, with the connection in front (`KGFS Production · loan_accounts`);
   - **double-click** a tab to give it your own name, which is kept.
 - **Status bar** (bottom): the current tab's connection, database, **Read-only / Writes allowed** and the Rows setting.
 - **Starting with no connection:** the welcome screen offers **New connection**, **Import connections**, all actions and the shortcuts.

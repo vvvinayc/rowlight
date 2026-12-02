@@ -515,8 +515,12 @@ export function App() {
                       onBlur={() => finishRename(true)}
                       onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') finishRename(true); if (e.key === 'Escape') finishRename(false); }} />
                   ) : (
-                    <span title={(t.filePath ?? conn?.name ?? '') + ' · double-click to rename'} onDoubleClick={(e) => { e.stopPropagation(); setRenaming({ id: t.id, text: t.title }); }}>
-                      {t.title}{dirty[t.id] ? ' •' : ''}
+                    <span className="tab-label" title={`${conn?.name ?? ''}${t.filePath ? ' · ' + t.filePath : ''} · ${t.title}
+Double-click to rename`}
+                      onDoubleClick={(e) => { e.stopPropagation(); setRenaming({ id: t.id, text: t.title }); }}>
+                      {/* Always show the connection, so tabs named after a table still say where they run. */}
+                      {conn && !t.title.startsWith(conn.name) && <span className="tab-conn">{conn.name}</span>}
+                      <span className="tab-title">{t.title}{dirty[t.id] ? ' •' : ''}</span>
                     </span>
                   )}
                   <button className="tab-close" onClick={(e) => { e.stopPropagation(); closeTab(t.id); }}>×</button>
