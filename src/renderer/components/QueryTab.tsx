@@ -18,10 +18,9 @@ import { smart } from '../smart';
 import { editorTheme } from '../theme';
 import { colorOf } from '../../shared/defaults';
 import { ResultsGrid } from './ResultsGrid';
-import { useRowEdits } from './useRowEdits';
+import { useResultEdits } from './useRowEdits';
 import { ErrorBoundary } from './ErrorBoundary';
 
-const NO_ROWS: unknown[][] = [];
 
 type ResultLayout = 'tabs' | 'stacked';
 const LAYOUT_KEY = 'litesql.resultLayout'; // remembered for all tabs
@@ -181,12 +180,17 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   useEffect(() => {
     if (session) metaCache.databases(conn.id).catch(() => {});
   }, [session, conn.id]);
-  const lastSql = useRef('');
 
   // ---------- load more (results cut by the auto-LIMIT) ----------
   const [paging, setPaging] = useState<Record<number, { hasMore: boolean; loading: boolean }>>({});
+  const pagedResults = useRef<ResultSet[]>([]);
   useEffect(() => {
-    setPaging(Object.fromEntries((result?.results ?? []).map((rs, i) => [i, { hasMore: rs.limitApplied && !!rs.pageLimit && !!rs.sql, loading: false }])));
+    const before = pagedResults.current;
+    const now = result?.results ?? [];
+    pagedResults.current = now;
+    // A result that was only kept (another one was reloaded after Save) keeps its own paging.
+    setPaging((p) => Object.fromEntries(now.map((rs, i) => [i, before[i] === rs && p[i] ? p[i]
+      : { hasMore: rs.limitApplied && !!rs.pageLimit && !!rs.sql, loading: false }])));
   }, [result]);
   async function loadMore(i: number) {
     const rs = result?.results[i];
@@ -234,23 +238,29 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
 
   const [saving, setSaving] = useState(false);
   const [showSql, setShowSql] = useState(false);
-  const [sqlPreview, setSqlPreview] = useState<string[]>([]);
+  const [sqlPreview, setSqlPreview] = useState<Record<number, string[]>>({});
 
-  // Inline editing works on a single result set that maps to one table with a primary key.
-  const single = result && result.results.length === 1 ? result.results[0] : undefined;
-  const edits = useRowEdits(single?.rows ?? NO_ROWS, single?.edit);
-  const pendingCount = edits.pending.length;
-  useEffect(() => { edits.reset(); setShowSql(false); }, [result]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Inline editing: every result that maps to one table with a primary key can be edited, each with its own Save.
+  const editsOf = useResultEdits();
+  const pendingResults = (result?.results ?? [])
+    .map((rs, i) => ({ rs, i, e: editsOf(rs) }))
+    .filter((x) => x.e.pending.length > 0);
+  const pendingCount = pendingResults.reduce((a, x) => a + x.e.pending.length, 0);
+  const resetAllEdits = () => { for (const x of pendingResults) x.e.reset(); };
+  useEffect(() => { if (!pendingCount) setShowSql(false); }, [pendingCount]);
 
   // SQL preview for the pending-changes panel (built by the main process, values inlined).
   useEffect(() => {
-    if (!showSql || !pendingCount) { setSqlPreview([]); return; }
-    const cs = edits.changeSet();
-    if (!cs) return;
+    if (!showSql || !pendingCount) { setSqlPreview({}); return; }
     let alive = true;
-    unwrap(api.edit.preview(conn.id, cs)).then((p) => alive && setSqlPreview(p)).catch((e) => alive && setSqlPreview(['-- ' + errorText(e)]));
+    for (const { i, e } of pendingResults) {
+      const cs = e.changeSet();
+      if (!cs) continue;
+      const put = (lines: string[]) => { if (alive) setSqlPreview((p) => ({ ...p, [i]: lines })); };
+      unwrap(api.edit.preview(conn.id, cs)).then(put).catch((err) => put(['-- ' + errorText(err)]));
+    }
     return () => { alive = false; };
-  }, [showSql, edits.pending]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showSql, editsOf, result]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Create the editor once.
   useEffect(() => {
@@ -393,7 +403,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
     const editor = editorRef.current;
     if (!editor || running) return;
     if (!connected) { setError('Not connected. Connect the connection in the sidebar first.'); return; }
-    if (!rerunSql && pendingCount && !window.confirm(`Discard ${pendingCount} unsaved change(s) and run the query?`)) return;
+    if (pendingCount && !window.confirm(`Discard ${pendingCount} unsaved change(s) and run the query?`)) return;
     const model = editor.getModel()!;
     const sel = editor.getSelection();
     const split = (text: string) => smartStatements(text, { blankLines: smart().blankLineSplit, dialect: conn.type });
@@ -429,7 +439,6 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
       const risky = statementsWithoutWhere(sql, conn.type);
       if (risky.length && !window.confirm(risky[0] + '\n\nRun it anyway?')) return;
     }
-    lastSql.current = sql;
     setResultsOpen(true); // running always shows the results
     setRunning(true);
     setError(null);
@@ -548,21 +557,54 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
     if (err) setError(err);
   };
 
-  async function saveChanges() {
-    const cs = edits.changeSet();
-    if (!cs || saving) return;
+  /** Saves the pending changes of one result (one transaction), then reloads what the save made out of date. */
+  async function saveChanges(rs: ResultSet) {
+    const e = editsOf(rs);
+    const cs = e.changeSet();
+    if (!cs || saving || running) return;
     setSaving(true);
+    setError(null);
+    let n: number;
     try {
-      const n = await unwrap(api.edit.save(conn.id, tab.id, cs));
-      onStatus(`Saved: ${n} row(s) changed`);
-      edits.reset();
-      onHistoryChanged();
-      await run(lastSql.current); // reload so the grid shows what is really in the database
-    } catch (e) {
-      setError('Save failed, nothing was changed: ' + errorText(e));
+      n = await unwrap(api.edit.save(conn.id, tab.id, cs));
+    } catch (err) {
+      setError('Save failed, nothing was changed: ' + errorText(err));
+      setSaving(false);
+      return;
+    }
+    e.reset();
+    onHistoryChanged();
+    try {
+      const all = await reloadAfterSave(rs);
+      onStatus(`Saved: ${n} row(s) changed${all ? '' : '. Run the query again to see the saved values'}`);
+    } catch (err) {
+      // The save itself went through: never report it as failed because the reload did.
+      setError(`Saved ${n} row(s), but the result could not be reloaded (run the query again to see the saved values): ` + errorText(err));
     } finally {
       setSaving(false);
     }
+  }
+
+  /**
+   * Re-reads the saved result, and other results of the same table without unsaved edits, by running ONLY their own
+   * SELECT. Never the whole script: it may contain UPDATE / INSERT / DELETE that must not run a second time.
+   * Returns false when the saved result's statement is not a pure read, so it was left as it is.
+   */
+  async function reloadAfterSave(saved: ResultSet): Promise<boolean> {
+    const sameTable = (x: ResultSet) => !!x.edit && x.edit.database === saved.edit!.database && x.edit.table === saved.edit!.table;
+    const targets = (result?.results ?? []).filter((x) => x === saved || (sameTable(x) && !editsOf(x).pending.length));
+    for (const old of targets) {
+      if (!old.sql || !isReadOnlyQuery(old.sql)) { if (old === saved) return false; continue; }
+      const r = await unwrap(api.query.run(conn.id, tab.id, old.sql));
+      const failed = r.messages.find((m) => m.error)?.error;
+      if (failed) throw new Error(failed.message);
+      const fresh = r.results[old.setIndex ?? 0];
+      if (!fresh) throw new Error('the query returned no result');
+      // The tab's database may have been switched since: never show another table's rows as the saved ones.
+      if (fresh.edit?.database !== old.edit?.database || fresh.edit?.table !== old.edit?.table) throw new Error('it now reads another table');
+      setResult((cur) => (cur ? { ...cur, results: cur.results.map((x) => (x === old ? fresh : x)) } : cur));
+    }
+    return true;
   }
 
   /** Finds likely intended names for an "Unknown column / table" error (offline, from the metadata cache). */
@@ -763,7 +805,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
           </div>
         )}
         <div className="result-body" style={resultsOpen ? undefined : { display: 'none' }}>
-          <ErrorBoundary label="results grid" onReset={() => edits.reset()}>
+          <ErrorBoundary label="results grid" onReset={resetAllEdits}>
           {view === 'compare' && compare ? (
             <CompareView key={compare.sql + compare.ms} data={compare} onStatus={onStatus} />
           ) : stacked && view !== 'messages' && result && result.results.length > 0 ? (
@@ -778,13 +820,13 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
                   </div>}
                   <ResultsGrid
                     columns={rs.columns}
-                    rows={rs === single ? edits.rows : rs.rows}
+                    rows={editsOf(rs).rows}
                     resetKey={rs}
                     exportName={`${conn.name}_${tab.title}_${i + 1}`}
                     onStatus={onStatus}
-                    edit={rs === single ? edits.api : undefined}
+                    edit={editsOf(rs).api}
                     canEdit={!readOnly}
-                    editNote={editNote(rs, single, readOnly)}
+                    editNote={editNote(rs, readOnly)}
                     hasMore={paging[i]?.hasMore}
                     loadingMore={paging[i]?.loading}
                     pageSize={rs.pageLimit}
@@ -801,13 +843,13 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
           ) : current ? (
             <ResultsGrid
               columns={current.columns}
-              rows={current === single ? edits.rows : current.rows}
+              rows={editsOf(current).rows}
               resetKey={current}
               exportName={`${conn.name}_${tab.title}`}
               onStatus={onStatus}
-              edit={current === single ? edits.api : undefined}
+              edit={editsOf(current).api}
               canEdit={!readOnly}
-              editNote={editNote(current, single, readOnly)}
+              editNote={editNote(current, readOnly)}
               hasMore={typeof view === 'number' ? paging[view]?.hasMore : false}
               loadingMore={typeof view === 'number' ? paging[view]?.loading : false}
               pageSize={current.pageLimit}
@@ -848,26 +890,30 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
         </div>
         {pendingCount > 0 && (
           <div className="pending">
-            <div className="pending-head">
-              <strong>{pendingCount} pending change{pendingCount === 1 ? '' : 's'}</strong>
-              <span className="muted small">&nbsp;to {single?.edit?.database}.{single?.edit?.table}. Nothing is written until you click Save (one transaction).</span>
-              <span className="spacer" />
-              <button className="link" onClick={() => setShowSql((v) => !v)}>{showSql ? 'Hide SQL' : 'Show SQL'}</button>
-              <button onClick={() => edits.reset()} disabled={saving}>Revert all</button>
-              <button className="primary" onClick={saveChanges} disabled={saving || readOnly}
-                title={readOnly ? 'Turn off Read-only to save' : 'Save all changes in one transaction'}>{saving ? 'Saving…' : 'Save'}</button>
-            </div>
-            <div className="pending-list">
-              {showSql
-                ? <pre className="pending-sql">{sqlPreview.join('\n')}</pre>
-                : edits.pending.map((p, i) => (
-                  <div key={i} className={'pending-item ' + p.kind}>
-                    <span className="kind">{p.kind.toUpperCase()}</span>
-                    <span className="label">{p.label}</span>
-                    <button className="link" onClick={() => edits.revert(p)} title="Revert this change">↺ revert</button>
-                  </div>
-                ))}
-            </div>
+            {pendingResults.map(({ rs, i, e }) => (
+              <div key={i} className="pending-group">
+                <div className="pending-head">
+                  <strong>{result!.results.length > 1 ? `Result ${i + 1}: ` : ''}{e.pending.length} pending change{e.pending.length === 1 ? '' : 's'}</strong>
+                  <span className="muted small">&nbsp;to {rs.edit?.database}.{rs.edit?.table}. Nothing is written until you click Save (one transaction).</span>
+                  <span className="spacer" />
+                  <button className="link" onClick={() => setShowSql((v) => !v)}>{showSql ? 'Hide SQL' : 'Show SQL'}</button>
+                  <button onClick={() => e.reset()} disabled={saving}>Revert all</button>
+                  <button className="primary" onClick={() => saveChanges(rs)} disabled={saving || running || readOnly}
+                    title={readOnly ? 'Turn off Read-only to save' : 'Save the changes of this result in one transaction'}>{saving ? 'Saving…' : 'Save'}</button>
+                </div>
+                <div className="pending-list">
+                  {showSql
+                    ? <pre className="pending-sql">{(sqlPreview[i] ?? []).join('\n')}</pre>
+                    : e.pending.map((p, k) => (
+                      <div key={k} className={'pending-item ' + p.kind}>
+                        <span className="kind">{p.kind.toUpperCase()}</span>
+                        <span className="label">{p.label}</span>
+                        <button className="link" onClick={() => e.revert(p)} title="Revert this change">↺ revert</button>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -875,8 +921,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   );
 }
 
-function editNote(current: ResultSet, single: ResultSet | undefined, readOnly: boolean): string {
-  if (current !== single) return 'Not editable: several result sets';
+function editNote(current: ResultSet, readOnly: boolean): string {
   if (!current.edit) return current.editBlocked ? 'Not editable: ' + current.editBlocked : '';
   if (readOnly) return 'Read-only: turn it off to edit';
   return `✎ Editable · ${current.edit.table} · double-click a cell`;

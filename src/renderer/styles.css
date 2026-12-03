@@ -543,3 +543,7 @@ button .ri + span, button .ri + b { margin-left: 5px; }
 .tab-conn::after { content: ' · '; white-space: pre; }
 .tab-title { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .tab.active .tab-conn { color: var(--text); opacity: .75; }
+
+/* Pending changes of several results */
+.pending { overflow: auto; }
+.pending-group + .pending-group { border-top: 1px solid var(--border); }

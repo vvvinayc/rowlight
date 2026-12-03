@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.17.2. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.17.4. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -249,7 +249,8 @@ Results from one table with a primary key are editable when the connection is **
   - `NULL` pastes NULL;
   - cells that can't be edited are skipped, and the status bar says how many.
 - **+ Row** adds a row, **− Delete row** marks rows for deletion, **⧉ Duplicate** copies selected rows as new rows (primary key left empty).
-- Changes are only written when you click **Save** (in one transaction); the grid then reloads from the database.
+- **Several queries at once:** every result from one table with a primary key is editable, each with its own **Save**. A result that joins tables stays *View only*, and the toolbar says why.
+- Changes are only written when you click **Save** (one transaction per result). Only the SELECT behind that result is run again to refresh it, never the rest of the script.
 - **Read-only** connections show the data but block all changes.
 
 ## 13. Compare two connections (LP vs DR)

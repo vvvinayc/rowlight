@@ -1,8 +1,9 @@
-// Pending row edits for one editable result: cell edits, deleted rows and new rows.
+// Pending row edits of the editable results of a tab: cell edits, deleted rows and new rows. They are kept per result
+// object, so edits of one result can never end up on another result or on the next run.
 // Nothing touches the database until the user clicks "Save" in the pending-changes panel.
 
-import { useCallback, useMemo, useState } from 'react';
-import type { ChangeSet, EditInfo, RowValues } from '../../shared/types';
+import { useCallback, useRef, useState } from 'react';
+import type { ChangeSet, ResultSet, RowValues } from '../../shared/types';
 
 export interface GridEditApi {
   isEditableCol(c: number): boolean;
@@ -33,27 +34,51 @@ interface InsertedRow {
 
 const fmt = (v: unknown) => (v === null || v === undefined ? 'NULL' : typeof v === 'number' ? String(v) : `'${String(v)}'`);
 
-export function useRowEdits(baseRows: unknown[][], edit: EditInfo | undefined) {
-  const [edits, setEdits] = useState<Map<number, Map<number, unknown>>>(new Map());
-  const [deleted, setDeleted] = useState<Set<number>>(new Set());
-  const [inserted, setInserted] = useState<InsertedRow[]>([]);
+export interface RowEditState {
+  edits: Map<number, Map<number, unknown>>;
+  deleted: Set<number>;
+  inserted: InsertedRow[];
+}
+
+const EMPTY: RowEditState = { edits: new Map(), deleted: new Set(), inserted: [] };
+
+export type RowEdits = ReturnType<typeof rowEdits>;
+
+/** Pending edits of every result of a tab. The returned function gives the edits of one result. */
+export function useResultEdits(): (rs: ResultSet) => RowEdits {
+  const [states] = useState<WeakMap<ResultSet, RowEditState>>(() => new WeakMap());
+  const [version, bump] = useState(0);
+  // Same rows and same edits: the same object again, so the grid does not recompute on every render.
+  const cache = useRef(new WeakMap<ResultSet, { base: unknown[][]; state: RowEditState; value: RowEdits }>());
+  return useCallback((rs: ResultSet) => {
+    const state = states.get(rs) ?? EMPTY;
+    const hit = cache.current.get(rs);
+    if (hit && hit.base === rs.rows && hit.state === state) return hit.value;
+    const value = rowEdits(rs, state, (fn) => { states.set(rs, fn(states.get(rs) ?? EMPTY)); bump((x) => x + 1); });
+    cache.current.set(rs, { base: rs.rows, state, value });
+    return value;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [states, version]);
+}
+
+export function rowEdits(rs: Pick<ResultSet, 'rows' | 'edit'>, state: RowEditState, update: (fn: (s: RowEditState) => RowEditState) => void) {
+  const { rows: baseRows, edit } = rs;
+  const { edits, deleted, inserted } = state;
   const n = baseRows.length;
+  const setEdits = (fn: (m: RowEditState['edits']) => RowEditState['edits']) => update((s) => ({ ...s, edits: fn(s.edits) }));
+  const setDeleted = (fn: (d: RowEditState['deleted']) => RowEditState['deleted']) => update((s) => ({ ...s, deleted: fn(s.deleted) }));
+  const setInserted = (fn: (l: InsertedRow[]) => InsertedRow[]) => update((s) => ({ ...s, inserted: fn(s.inserted) }));
+  const reset = () => update(() => EMPTY);
 
-  const reset = useCallback(() => {
-    setEdits(new Map());
-    setDeleted(new Set());
-    setInserted([]);
-  }, []);
+  const rows = inserted.length ? baseRows.concat(inserted.map((r) => r.values)) : baseRows;
 
-  const rows = useMemo(() => (inserted.length ? baseRows.concat(inserted.map((r) => r.values)) : baseRows), [baseRows, inserted]);
-
-  const keyOf = useCallback((r: number): RowValues => {
+  const keyOf = (r: number): RowValues => {
     const key: RowValues = {};
     for (const k of edit!.keyColumns) key[k] = baseRows[r]?.[edit!.columnMap.indexOf(k)];
     return key;
-  }, [baseRows, edit]);
+  };
 
-  const api: GridEditApi | undefined = useMemo(() => {
+  const api: GridEditApi | undefined = (() => {
     if (!edit) return undefined;
     const cur = (r: number, c: number) => (r < n ? (edits.get(r)?.has(c) ? edits.get(r)!.get(c) : baseRows[r]?.[c]) : inserted[r - n]?.values[c]);
     const keys = new Set(edit.keyColumns);
@@ -128,10 +153,10 @@ export function useRowEdits(baseRows: unknown[][], edit: EditInfo | undefined) {
         return cs;
       },
     };
-  }, [edit, edits, deleted, inserted, baseRows, n, keyOf]);
+  })();
 
   /** Human-readable list for the pending-changes panel. */
-  const pending: PendingItem[] = useMemo(() => {
+  const pending: PendingItem[] = (() => {
     if (!edit) return [];
     const out: PendingItem[] = [];
     const keyText = (r: number) => edit.keyColumns.map((k) => `${k}=${fmt(baseRows[r]?.[edit.columnMap.indexOf(k)])}`).join(', ');
@@ -146,7 +171,7 @@ export function useRowEdits(baseRows: unknown[][], edit: EditInfo | undefined) {
       out.push({ kind: 'insert', row: n + i, label: `Insert new row ${parts.length ? parts.join(', ') : '(all defaults)'}` });
     });
     return out;
-  }, [edit, edits, deleted, inserted, baseRows, n]);
+  })();
 
   function revert(item: PendingItem) {
     if (item.kind === 'delete') setDeleted((d) => { const x = new Set(d); x.delete(item.row); return x; });

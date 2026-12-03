@@ -528,7 +528,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
         <span className="spacer" />
         {editNote && (editable || editNote.startsWith('✎')
           ? <span className={'edit-note small' + (editable ? ' on' : '')} title={editNote}>{editNote}</span>
-          : <span className="edit-note small" title={editNote}>View only</span>)}
+          : <span className="edit-note small" title={editNote}>{editNote.replace(/^Not editable: /, 'View only: ')}</span>)}
         <button onClick={() => doExport('csv')}>Export CSV</button>
         <button onClick={() => doExport('xlsx')}>Export Excel</button>
       </div>
