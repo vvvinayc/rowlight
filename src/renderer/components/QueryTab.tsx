@@ -44,6 +44,8 @@ export interface TabState {
   filePath?: string;
   /** "user": renamed by double-click (kept); "auto": named after the query's main table (updated when it changes). */
   named?: 'user' | 'auto';
+  /** Saved query this tab was opened from (☆ Save then offers "Update"). */
+  savedId?: string;
 }
 
 export interface EditorHandle {
@@ -77,6 +79,8 @@ interface Props {
   onRowLimit(n: number): void;
   /** After a run: the main table of the query, so the tab can be named after it. */
   onAutoTitle(table: string): void;
+  /** This tab was saved as / linked to a saved query. */
+  onLinkSaved?(savedId: string, name: string): void;
 }
 
 const LIMIT_CHOICES = [100, 200, 500, 1000, 5000, 0];
@@ -99,7 +103,7 @@ function flashRange(editor: monaco.editor.IStandaloneCodeEditor, model: monaco.e
   setTimeout(() => deco.clear(), 700);
 }
 
-export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onToggleReadOnly, onRegister, onStatus, onHistoryChanged, onShare, shared, onTextChange, connections, sessions, onConnect, rowLimit, onRowLimit, onAutoTitle }: Props) {
+export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onToggleReadOnly, onRegister, onStatus, onHistoryChanged, onShare, shared, onTextChange, connections, sessions, onConnect, rowLimit, onRowLimit, onAutoTitle, onLinkSaved }: Props) {
   const textChangeRef = useRef(onTextChange);
   textChangeRef.current = onTextChange;
   const onStatusRef = useRef(onStatus);
@@ -691,7 +695,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
 
   return (
     <div className="query-tab" style={{ display: active ? 'flex' : 'none' }}>
-      {saving2 !== null && <SaveQueryDialog sql={saving2} connName={conn.name} onStatus={onStatus} onClose={() => { setSavingQuery(null); editorRef.current?.focus(); }} />}
+      {saving2 !== null && <SaveQueryDialog sql={saving2} connName={conn.name} savedId={tab.savedId} onSaved={(q) => onLinkSaved?.(q.id, q.name)} onStatus={onStatus} onClose={() => { setSavingQuery(null); editorRef.current?.focus(); }} />}
       {picker && <ComparePicker self={conn} connections={connections} connected={sessions}
         onClose={() => { setPicker(false); editorRef.current?.focus(); }}
         onPick={(id) => { setPicker(false); runCompareRef.current(id); }} />}
@@ -897,6 +901,15 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
                   <span className="muted small">&nbsp;to {rs.edit?.database}.{rs.edit?.table}. Nothing is written until you click Save (one transaction).</span>
                   <span className="spacer" />
                   <button className="link" onClick={() => setShowSql((v) => !v)}>{showSql ? 'Hide SQL' : 'Show SQL'}</button>
+                  <button className="link" title="Copy the INSERT / UPDATE / DELETE statements of these changes (nothing is run)" onClick={async () => {
+                    const cs = e.changeSet();
+                    if (!cs) return;
+                    try {
+                      const lines = await unwrap(api.edit.preview(conn.id, cs));
+                      await api.copyText(lines.join('\n'));
+                      onStatus(`Copied the SQL of ${e.pending.length} pending change${e.pending.length === 1 ? '' : 's'}`);
+                    } catch (err) { onStatus('Could not copy the SQL: ' + errorText(err)); }
+                  }}>Copy SQL</button>
                   <button onClick={() => e.reset()} disabled={saving}>Revert all</button>
                   <button className="primary" onClick={() => saveChanges(rs)} disabled={saving || running || readOnly}
                     title={readOnly ? 'Turn off Read-only to save' : 'Save the changes of this result in one transaction'}>{saving ? 'Saving…' : 'Save'}</button>

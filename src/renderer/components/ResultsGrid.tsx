@@ -1,5 +1,5 @@
 // Virtual-scrolling results grid: only visible rows are rendered, so 100k+ rows stay fast.
-// Features: sort (click header), per-column + quick filter, cell/range selection, copy, CSV/Excel export,
+// Features: column select (click header) + sort (header arrow), per-column + quick filter, cell/range selection, copy, CSV/Excel export,
 // and inline editing (when the result is editable and the connection is not read-only).
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -205,7 +205,9 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
     const active = filters.map((f, i) => [i, f.trim().toLowerCase()] as const).filter(([, f]) => f);
     const q = quick.trim().toLowerCase();
     let idx: number[] = [];
-    for (let r = 0; r < rows.length; r++) {
+    // New (unsaved) rows are not filtered or sorted: each stays right below the row it was added under.
+    const base = edit ? edit.baseCount : rows.length;
+    for (let r = 0; r < base; r++) {
       let ok = true;
       for (const [c, f] of active) {
         if (!display(val(r, c)).toLowerCase().includes(f)) { ok = false; break; }
@@ -224,9 +226,32 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
       const { col, dir } = sort;
       idx = idx.sort((a, b) => dir * compare(val(a, col), val(b, col)));
     }
+    if (edit && edit.placed.size) {
+      const out: number[] = [];
+      for (const r of idx) { out.push(r); const extra = edit.placed.get(r); if (extra) out.push(...extra); }
+      // Rows added at the end, or under a row that is filtered out now.
+      const shown = new Set(idx);
+      for (const [k, list] of edit.placed) if (k === -1 || !shown.has(k)) out.push(...list);
+      idx = out;
+    }
     return idx;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, filters, quick, sort, edit, getCell, valueFilters]);
+
+  // After + Row / Duplicate: select the first new row once it shows, and scroll to it.
+  const focusRow = useRef<number | null>(null);
+  useEffect(() => {
+    const want = focusRow.current;
+    if (want === null) return;
+    const vr = view.indexOf(want);
+    if (vr < 0) return;
+    focusRow.current = null;
+    const c = focus?.c ?? 0;
+    setAnchor({ r: vr, c });
+    setFocus({ r: vr, c });
+    setTimeout(() => ensureVisible(vr, c), 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
 
   const totalW = ROWNUM_W + widths.reduce((a, b) => a + b, 0);
   const first = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
@@ -238,6 +263,18 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
   } : null;
   const isSel = (r: number, c: number) => !!sel && r >= sel.r1 && r <= sel.r2 && c >= sel.c1 && c <= sel.c2;
   const selectedRows = () => (sel ? view.slice(sel.r1, sel.r2 + 1) : []);
+
+  /** Click a column name: select the whole column (Shift+Click: up to this column), then Ctrl+C copies it. */
+  function selectColumn(c: number, extend: boolean) {
+    if (!view.length) return;
+    const from = extend && anchor ? anchor.c : c;
+    setAnchor({ r: 0, c: from });
+    setFocus({ r: view.length - 1, c });
+    scrollRef.current?.focus();
+    const n = Math.abs(c - from) + 1;
+    onStatus?.(`${n === 1 ? `Column ${columns[c]}` : `${n} columns`} selected (${view.length.toLocaleString()} rows): Ctrl+C copies, Ctrl+Shift+C with the header`);
+  }
+  const colSelected = (c: number) => !!sel && sel.r1 === 0 && sel.r2 === view.length - 1 && view.length > 0 && c >= sel.c1 && c <= sel.c2;
 
   function clickSort(c: number) {
     setSort((s) => (!s || s.col !== c ? { col: c, dir: 1 } : s.dir === 1 ? { col: c, dir: -1 } : null));
@@ -373,10 +410,10 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
   function duplicate() {
     const rs = selectedRows();
     if (!rs.length) { onStatus?.('Select the row(s) to duplicate first'); return; }
-    const k = edit!.duplicateRows(rs);
-    setSort(null);
-    onStatus?.(`Duplicated ${k} row(s) as new rows (primary key left empty). Edit them, then Save.`);
-    setTimeout(() => { const el = scrollRef.current; if (el) el.scrollTop = el.scrollHeight; }, 0);
+    // Below the last selected row (as shown on screen).
+    const k = rs.length;
+    focusRow.current = edit!.duplicateRows(rs, rs[rs.length - 1]);
+    onStatus?.(`Duplicated ${k} row(s) as new rows right below (primary key left empty). Edit them, then Save.`);
   }
 
   /** INSERT / UPDATE / DELETE for the selected rows (or all shown rows), shown for copying. Runs nothing. */
@@ -396,13 +433,9 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
   }
 
   function addRow() {
-    edit!.addRow();
-    // The new row is added at the end; clear sort so it shows up last.
-    setSort(null);
-    setTimeout(() => {
-      const el = scrollRef.current;
-      if (el) el.scrollTop = el.scrollHeight;
-    }, 0);
+    // Right below the selected row; at the end when nothing is selected.
+    const at = focus ? view[focus.r] : undefined;
+    focusRow.current = edit!.addRow(at);
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
@@ -564,14 +597,16 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
               <div className="grid-cell rownum clickable" style={{ width: ROWNUM_W }} title="Select all"
                 onClick={() => { if (view.length && columns.length) { setAnchor({ r: 0, c: 0 }); setFocus({ r: view.length - 1, c: columns.length - 1 }); scrollRef.current?.focus(); } }}>#</div>
               {columns.map((c, i) => (
-                <div key={i} className={'grid-cell head' + (editable && !edit!.isEditableCol(i) ? ' computed' : '')} style={{ width: widths[i] }} onClick={() => clickSort(i)} title={c}>
+                <div key={i} className={'grid-cell head' + (editable && !edit!.isEditableCol(i) ? ' computed' : '') + (colSelected(i) ? ' col-sel' : '')} style={{ width: widths[i] }} onClick={(e) => selectColumn(i, e.shiftKey)}
+                  title={`${c}\nClick: select the column (Shift+Click: several), then Ctrl+C · Arrow: sort`}>
                   {jsonCols.includes(baseIndex(i)) && (
                     <button className={'json-cols' + (expanded.includes(baseIndex(i)) ? ' active' : '')}
                       title={expanded.includes(baseIndex(i)) ? 'Hide the JSON key columns' : 'Show each JSON key as its own column (filter, sort, copy, export)'}
                       onClick={(e) => { e.stopPropagation(); onToggleJson(baseIndex(i)); }}>{'{}'}</button>
                   )}
                   <span className="head-name">{c}</span>
-                  {sort?.col === i && <span className="sort">{sort.dir === 1 ? '▲' : '▼'}</span>}
+                  <button className={'sort-btn' + (sort?.col === i ? ' on' : '')} onClick={(e) => { e.stopPropagation(); clickSort(i); }}
+                    title={sort?.col !== i ? 'Sort ascending' : sort.dir === 1 ? 'Sort descending' : 'Remove sort'}>{sort?.col === i ? (sort.dir === 1 ? '▲' : '▼') : '⇅'}</button>
                   <span className="resizer" onMouseDown={(e) => startResize(e, i)} onClick={(e) => e.stopPropagation()} />
                 </div>
               ))}

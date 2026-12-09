@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.17.4. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.17.5. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -184,10 +184,12 @@ Write `where loan_id = :loan` and run. A box asks for `:loan` and shows exactly 
 ## 9. Saved queries
 
 - **Save:** put the cursor in a query (or select it), click **☆ Save** in the tab (or right-click → *Save this query*), give it a name.
-- **Find:** **Ctrl+P** (or **★ Saved** in the top bar), type a few words of the name or the SQL.
+- **Find:** **Ctrl+P** (or **★ Saved** in the top bar), type a few words of the name, the SQL, the connection it was saved from or that connection's folder (e.g. `kissandhan mobile`, `kgfs lp loan`).
   - **Enter** opens it in a new tab of the current connection.
   - **Ctrl+Enter** opens and runs it.
-  - **Insert** puts it at the cursor in the current tab; **✎** renames; **🗑** deletes.
+  - **Insert** puts it at the cursor in the current tab; **🗑** deletes.
+  - **✎ Edit** changes the name and the SQL (in a SQL editor with colours; **Format**, **Ctrl+S** saves). The use count is kept.
+- **Update from a tab:** a tab opened from a saved query remembers it. Change the SQL and click **☆ Save**: **Update “name”** replaces the saved SQL, **Save as new** (with another name) keeps both.
 - Most-used queries come first. Saved queries are stored encrypted on this PC.
 
 ## 10. Results grid
@@ -198,6 +200,7 @@ Write `where loan_id = :loan` and run. A box asks for `:loan` and shows exactly 
 |---|---|
 | Select a cell / extend | Click / Shift+Click, arrow keys, Shift+arrows |
 | Select a whole row | Click its **row number** (Shift+Click or drag for several) |
+| Select a whole column | Click its **name** (Shift+Click for several columns), then Ctrl+C |
 | Select everything | Click **#** (top left) or Ctrl+A |
 | Copy | **Ctrl+C** (paste into Excel); **Ctrl+Shift+C** with column names |
 | Paste into cells | **Ctrl+V** on selected cells (editable results, see Editing data) |
@@ -212,7 +215,7 @@ Write `where loan_id = :loan` and run. A box asks for `:loan` and shows exactly 
   - each shows as a chip above the grid, and **×** removes it (NULL works too);
   - **Copy value**;
   - **Copy as condition** gives `loan_id = '2705820'` for a WHERE.
-- Click a column name to sort (again: reverse, third time: off).
+- Sort with the **⇅ arrow** on a column name (shows on hover; again: reverse, third time: off). Clicking the name itself selects the column.
 - **Clear filters/sort** resets all of these.
 
 **Totals bar:** select several cells and the bar below the grid shows **Count, Sum, Avg, Min, Max**, like Excel (also for decimals stored as text). Click a number to copy it.
@@ -248,7 +251,8 @@ Results from one table with a primary key are editable when the connection is **
   - a block copied from Excel or the grid (tabs and lines) fills from the top-left selected cell, across and down;
   - `NULL` pastes NULL;
   - cells that can't be edited are skipped, and the status bar says how many.
-- **+ Row** adds a row, **− Delete row** marks rows for deletion, **⧉ Duplicate** copies selected rows as new rows (primary key left empty).
+- **+ Row** adds an empty row right below the selected row, **− Delete row** marks rows for deletion, **⧉ Duplicate** copies the selected rows as new rows right below them (primary key left empty). New rows stay below their row when you sort or filter.
+- The pending-changes panel has **Show SQL** and **Copy SQL** (copies the INSERT / UPDATE / DELETE statements; nothing is run).
 - **Several queries at once:** every result from one table with a primary key is editable, each with its own **Save**. A result that joins tables stays *View only*, and the toolbar says why.
 - Changes are only written when you click **Save** (one transaction per result). Only the SELECT behind that result is run again to refresh it, never the rest of the script.
 - **Read-only** connections show the data but block all changes.

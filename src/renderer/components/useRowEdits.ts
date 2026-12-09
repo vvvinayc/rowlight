@@ -12,9 +12,14 @@ export interface GridEditApi {
   rowState(r: number): 'deleted' | 'inserted' | undefined;
   setCell(r: number, c: number, v: unknown): void;
   toggleDelete(rows: number[]): void;
-  addRow(): number;
-  /** Adds copies of the rows as new rows (primary key left empty). Returns how many were added. */
-  duplicateRows(rows: number[]): number;
+  /** Adds an empty row right below row `after` (at the end when left out). Returns the new row's index. */
+  addRow(after?: number): number;
+  /** Adds copies of the rows as new rows (primary key left empty) right below row `after`. Returns the first new row's index. */
+  duplicateRows(rows: number[], after?: number): number;
+  /** Number of rows that came from the database (new rows come after them in the index space). */
+  baseCount: number;
+  /** New rows shown below each row (key: row index, -1: at the end). */
+  placed: Map<number, number[]>;
   /** INSERT / UPDATE / DELETE statements for the rows (current values), for copying. Nothing is executed. */
   sqlFor(kind: SqlKind, rows: number[]): ChangeSet;
 }
@@ -30,6 +35,8 @@ export interface PendingItem {
 interface InsertedRow {
   values: unknown[];
   touched: Set<number>;
+  /** Shown right below this database row (-1: at the end). */
+  after: number;
 }
 
 const fmt = (v: unknown) => (v === null || v === undefined ? 'NULL' : typeof v === 'number' ? String(v) : `'${String(v)}'`);
@@ -78,6 +85,29 @@ export function rowEdits(rs: Pick<ResultSet, 'rows' | 'edit'>, state: RowEditSta
     return key;
   };
 
+  // Where each new row shows: below its database row, in list order (-1: at the end).
+  const placed = new Map<number, number[]>();
+  inserted.forEach((row, i) => {
+    const k = row.after >= 0 && row.after < n ? row.after : -1;
+    const list = placed.get(k);
+    if (list) list.push(n + i); else placed.set(k, [n + i]);
+  });
+
+  /** Puts new rows right below row `after` (a database row or a new row). Returns the first new row's index. */
+  function place(newRows: InsertedRow[], after?: number): number {
+    if (after !== undefined && after >= n && inserted[after - n]) {
+      // Below a new row: same spot, right after it in the list.
+      const j = after - n;
+      const anchor = inserted[j].after;
+      const rowsHere = newRows.map((x) => ({ ...x, after: anchor }));
+      setInserted((list) => [...list.slice(0, j + 1), ...rowsHere, ...list.slice(j + 1)]);
+      return n + j + 1;
+    }
+    const anchor = after !== undefined && after >= 0 && after < n ? after : -1;
+    setInserted((list) => [...list, ...newRows.map((x) => ({ ...x, after: anchor }))]);
+    return n + inserted.length;
+  }
+
   const api: GridEditApi | undefined = (() => {
     if (!edit) return undefined;
     const cur = (r: number, c: number) => (r < n ? (edits.get(r)?.has(c) ? edits.get(r)!.get(c) : baseRows[r]?.[c]) : inserted[r - n]?.values[c]);
@@ -91,7 +121,7 @@ export function rowEdits(rs: Pick<ResultSet, 'rows' | 'edit'>, state: RowEditSta
         if (edit.columnMap[c] == null) return;
         if (r >= n) {
           setInserted((list) => list.map((row, i) => (i === r - n
-            ? { values: row.values.map((x, j) => (j === c ? v : x)), touched: new Set(row.touched).add(c) }
+            ? { ...row, values: row.values.map((x, j) => (j === c ? v : x)), touched: new Set(row.touched).add(c) }
             : row)));
           return;
         }
@@ -119,19 +149,19 @@ export function rowEdits(rs: Pick<ResultSet, 'rows' | 'edit'>, state: RowEditSta
           });
         }
       },
-      addRow: () => {
-        setInserted((list) => [...list, { values: edit.columnMap.map(() => null), touched: new Set() }]);
-        return n + inserted.length;
-      },
-      duplicateRows: (rs) => {
+      addRow: (after) => place([{ values: edit.columnMap.map(() => null), touched: new Set(), after: -1 }], after),
+      duplicateRows: (rs, after) => {
         const copyCols = edit.columnMap.map((col, c) => (col && !keys.has(col) ? c : -1)).filter((c) => c >= 0);
         const copies = rs.map((r) => ({
           values: edit.columnMap.map((_, c) => (copyCols.includes(c) ? cur(r, c) ?? null : null)),
           touched: new Set(copyCols),
+          after: -1,
         }));
-        if (copies.length) setInserted((list) => [...list, ...copies]);
-        return copies.length;
+        if (!copies.length) return -1;
+        return place(copies, after ?? rs[rs.length - 1]);
       },
+      baseCount: n,
+      placed,
       sqlFor: (kind, rs) => {
         const cs: ChangeSet = { edit, updates: [], inserts: [], deletes: [] };
         const base = rs.filter((r) => r < n); // new rows have no key yet: only INSERT makes sense for them

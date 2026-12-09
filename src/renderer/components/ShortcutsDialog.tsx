@@ -33,7 +33,7 @@ const GROUPS: { title: string; items: [keys: string, what: string, how?: string]
       ['Ctrl+Enter', 'Run the selection, or the statement under the cursor (it flashes). Setting off: the whole script', "Put the cursor anywhere inside a query: only that query runs. Queries are separated by ; or by an empty line. Select text to run just that."],
       ['Rows ▾ (toolbar)', 'How many rows a SELECT returns at first: 100 … 5000 or All (applies to every tab)', "After a limited result: ↓ more loads the next page, All rows loads the rest (asks after 100,000)."],
       ['Ctrl+Shift+Enter', 'Run the whole script (also the ▶▶ Script button)', "Every query in the tab runs, one after the other; each result gets its own tab."],
-      ['Ctrl+P', 'Saved queries: find one by typing a few words (also the ★ Saved button)', "Save a query with ☆ Save in the tab (or right-click → Save this query). Ctrl+P, type a few words, Enter opens it in a new tab, Ctrl+Enter opens and runs it."],
+      ['Ctrl+P', 'Saved queries: find one by typing a few words (also the ★ Saved button)', "Save a query with ☆ Save in the tab (or right-click → Save this query). Ctrl+P, type a few words of the name, SQL, connection or folder; Enter opens it in a new tab, Ctrl+Enter opens and runs it. ✎ Edit changes the name and the SQL."],
       ['⇄ Compare with …', 'Run the query under the cursor on two connections and show the differences', "Pair two connections once: ✎ Edit → Compare with (e.g. LP Production ↔ DR). The tab then has a ⇄ Compare with DR button. Changed values, rows only on one side and identical rows are shown; SELECT only. For any other connection: ▾ next to the button, or right-click → Compare with another connection…."],
       ['Ctrl+V a column of values', "After IN ( or = it becomes ('a', 'b', 'c')", "Copy IDs from Excel, a result or a chat (one per line) and paste after where loan_id in ( or where loan_id = . Text gets quotes; numbers too when the column is text (e.g. loan_id VARCHAR), not for a number column; = becomes IN (…), the ) is added. Ctrl+Z gives the paste as it was. Anywhere else: select the lines, right-click → Make a list."],
       [':name in a query', 'Asks for the value when you run it', "Write where loan_id = :loan and run: a box asks for :loan. Numbers stay numbers, text gets quotes, 1,2,3 works for IN. The last value is remembered."],
@@ -120,7 +120,8 @@ const GROUPS: { title: string; items: [keys: string, what: string, how?: string]
       ['Esc', 'While editing: cancel'],
       ['Double-click a cell', 'Open the full value (editable results: edit it). JSON values open formatted', "JSON is shown one value per line; \"As stored\" shows the raw text. Copy copies what you see."],
       ['Right-click a cell', 'Filter = this value, Exclude this value, Copy value, Copy as condition', "Filter keeps only rows with that value (Exclude hides them); each filter shows as a chip above the grid with × to remove it. Copy as condition gives loan_id = '2705820' for a WHERE clause."],
-      ['Click a column name', 'Sort (click again: reverse, third click: off)'],
+      ['Click a column name', 'Select the whole column (Shift+Click: several columns), then Ctrl+C'],
+      ['⇅ arrow on a column name', 'Sort (click again: reverse, third click: off)'],
       ['{} on a column name', 'JSON column: show each key as its own column', "Appears on columns holding JSON. The keys become columns (payload.UTR, payload.UDF20…) you can filter, sort, copy and export. Click {} again to hide them."],
       ['Double-click a pivot number', 'See the rows behind it', "The rows view opens filtered to that group, with a bar: Back to pivot (your setup is kept) or Show all rows."],
       ['⊞ Pivot', 'Pivot like Excel: Filters, several Rows (with sub-totals), Columns and Values (Count / Sum / Avg / Min / Max)', "Works on the rows shown (after filters). If the result was limited, Load all rows first, or Open as SQL for a GROUP BY on the whole table. The pivot is a normal grid: copy, export, filter."],
@@ -130,7 +131,7 @@ const GROUPS: { title: string; items: [keys: string, what: string, how?: string]
   {
     title: 'Right-click menu in the editor',
     items: [
-      ['☆ Save this query', 'Save the query under the cursor with a name (also the ☆ Save button)', "Find it again with Ctrl+P."],
+      ['☆ Save this query', 'Save the query under the cursor with a name (also the ☆ Save button)', "Find it again with Ctrl+P. In a tab opened from a saved query, ☆ Save offers Update or Save as new."],
       ['⇄ Compare with another connection…', 'Run the query on two connections and show the differences'],
       ["Make a list: 'a', 'b', 'c'", 'Turn the selected lines (one value per line) into a quoted list', "For IN (…). Pasting such a list after IN ( or = does this automatically."],
       ['JSON: format (indent)', 'Lay out JSON one value per line (same as Ctrl+Shift+F on JSON)'],

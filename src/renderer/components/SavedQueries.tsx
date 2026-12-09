@@ -1,11 +1,33 @@
 // Saved queries: "☆ Save" in a query tab asks for a name; Ctrl+P (or ★ Saved) finds one by typing a few words.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { deleteSaved, markUsed, onSavedChange, saveQuery, searchSaved, suggestName, updateSaved, type SavedQuery } from '../savedQueries';
+import { deleteSaved, listSaved, markUsed, onSavedChange, saveQuery, searchSaved, suggestName, updateSaved, type SavedQuery } from '../savedQueries';
+import { formatEditor, monaco } from '../monacoSetup';
+import type { ConnectionConfig } from '../../shared/types';
 
-export function SaveQueryDialog({ sql, connName, onClose, onStatus }: { sql: string; connName: string; onClose(): void; onStatus(m: string): void }) {
-  const [name, setName] = useState(() => suggestName(sql));
+interface SaveProps {
+  sql: string;
+  connName: string;
+  /** The saved query this tab was opened from: offers "Update" besides "Save as new". */
+  savedId?: string;
+  onClose(): void;
+  onStatus(m: string): void;
+  /** The tab now belongs to this saved query (later saves offer to update it). */
+  onSaved?(q: SavedQuery): void;
+}
+
+export function SaveQueryDialog({ sql, connName, savedId, onClose, onStatus, onSaved }: SaveProps) {
+  const from = useMemo(() => (savedId ? listSaved().find((q) => q.id === savedId) : undefined), [savedId]);
+  const [name, setName] = useState(() => from?.name ?? suggestName(sql));
   const exists = useMemo(() => searchSaved('').some((q) => q.name.toLowerCase() === name.trim().toLowerCase()), [name]);
+  const sameName = !!from && name.trim().toLowerCase() === from.name.toLowerCase();
+  const update = () => {
+    if (!from || !name.trim()) return;
+    updateSaved(from.id, { name: name.trim(), sql, connName, used: Date.now() });
+    onStatus(`Updated the saved query "${name.trim()}".`);
+    onSaved?.({ ...from, name: name.trim(), sql });
+    onClose();
+  };
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
       <form className="modal save-query" onMouseDown={(e) => e.stopPropagation()}
@@ -13,19 +35,27 @@ export function SaveQueryDialog({ sql, connName, onClose, onStatus }: { sql: str
         onSubmit={(e) => {
           e.preventDefault();
           if (!name.trim()) return;
-          saveQuery(name.trim(), sql, connName);
+          if (from && sameName) { update(); return; }
+          const q = saveQuery(name.trim(), sql, connName);
           onStatus(`Saved query "${name.trim()}". Ctrl+P finds it.`);
+          onSaved?.(q);
           onClose();
         }}>
         <h3>☆ Save query</h3>
+        {from && <div className="muted small">This tab was opened from the saved query <b>{from.name}</b>.</div>}
         <label className="muted small">Name (you find it later by typing a few words of the name or the SQL)</label>
         <input autoFocus value={name} onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)} />
         <pre className="saved-sql">{sql.trim()}</pre>
         <div className="modal-actions">
-          {exists && <span className="muted small">A saved query with this name exists: it will be replaced.</span>}
+          {exists && !sameName && <span className="muted small">A saved query with this name exists: it will be replaced.</span>}
           <span className="spacer" />
           <button type="button" onClick={onClose}>Cancel</button>
-          <button type="submit" className="primary" disabled={!name.trim()}>{exists ? 'Replace' : 'Save'}</button>
+          {from ? <>
+            <button type="submit" disabled={!name.trim() || sameName}
+              title={sameName ? 'Change the name to keep both' : 'Keep the old one and save this as another query'}>{exists && !sameName ? 'Replace' : 'Save as new'}</button>
+            <button type="button" className="primary" disabled={!name.trim()} onClick={update}
+              title="Replace the SQL of the saved query (its use count is kept)">Update “{from.name.length > 30 ? from.name.slice(0, 30) + '…' : from.name}”</button>
+          </> : <button type="submit" className="primary" disabled={!name.trim()}>{exists ? 'Replace' : 'Save'}</button>}
         </div>
       </form>
     </div>
@@ -34,20 +64,72 @@ export function SaveQueryDialog({ sql, connName, onClose, onStatus }: { sql: str
 
 interface PaletteProps {
   connName: string | null;
+  /** For searching by folder: the folder of the connection a query was saved from. */
+  connections: ConnectionConfig[];
   onClose(): void;
   /** Opens the SQL in a new tab of the current connection; run = also run it. */
   onOpen(q: SavedQuery, run: boolean): void;
   onInsert(q: SavedQuery): void;
 }
 
-export function SavedQueriesDialog({ connName, onClose, onOpen, onInsert }: PaletteProps) {
+/** ✎ Edit: the name and the SQL of a saved query, in a SQL editor (colours, Shift+Alt+F formats). */
+function EditSavedDialog({ item, language, onClose }: { item: SavedQuery; language: string; onClose(): void }) {
+  const [name, setName] = useState(item.name);
+  const host = useRef<HTMLDivElement>(null);
+  const ed = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const clash = useMemo(() => listSaved().some((q) => q.id !== item.id && q.name.toLowerCase() === name.trim().toLowerCase()), [name, item.id]);
+  useEffect(() => {
+    const model = monaco.editor.createModel(item.sql, language);
+    const editor = monaco.editor.create(host.current!, {
+      model, automaticLayout: true, minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false,
+      wordWrap: 'on', lineNumbers: 'on', renderLineHighlight: 'none', fixedOverflowWidgets: true,
+    });
+    ed.current = editor;
+    return () => { editor.dispose(); model.dispose(); };
+  }, [item.sql, language]);
+  const save = () => {
+    const sql = ed.current?.getValue() ?? item.sql;
+    if (!name.trim() || !sql.trim() || clash) return;
+    updateSaved(item.id, { name: name.trim(), sql });
+    onClose();
+  };
+  return (
+    <div className="modal-backdrop" onMouseDown={onClose}>
+      <div className="modal edit-saved" onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Escape') onClose();
+          if (e.key === 's' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+        }}>
+        <h3>✎ Edit saved query</h3>
+        <label className="muted small">Name</label>
+        <input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+        <label className="muted small">SQL</label>
+        <div className="edit-saved-sql" ref={host} />
+        <div className="modal-actions">
+          {clash && <span className="err small">Another saved query already has this name.</span>}
+          <span className="muted small">{item.uses ? `Used ${item.uses}× (kept)` : ''}</span>
+          <span className="spacer" />
+          <button onClick={() => { if (ed.current) formatEditor(ed.current); }} title="Format the SQL">Format</button>
+          <button onClick={onClose}>Cancel</button>
+          <button className="primary" onClick={save} disabled={!name.trim() || clash} title="Ctrl+S">Save</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function SavedQueriesDialog({ connName, connections, onClose, onOpen, onInsert }: PaletteProps) {
   const [q, setQ] = useState('');
   const [version, setVersion] = useState(0);
   const [pick, setPick] = useState(0);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [editing, setEditing] = useState<SavedQuery | null>(null);
+  const connByName = (n?: string) => (n ? connections.find((c) => c.name === n) : undefined);
+  const folderOf = (n: string) => connByName(n)?.folder?.trim() || undefined;
   useEffect(() => onSavedChange(() => setVersion((v) => v + 1)), []);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const list = useMemo(() => searchSaved(q), [q, version]);
+  const list = useMemo(() => searchSaved(q, folderOf), [q, version, connections]);
   useEffect(() => setPick(0), [q]);
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => { listRef.current?.querySelector('.saved-item.picked')?.scrollIntoView({ block: 'nearest' }); }, [pick]);
@@ -58,7 +140,7 @@ export function SavedQueriesDialog({ connName, onClose, onOpen, onInsert }: Pale
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal saved-queries" onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (renaming) return;
+          if (renaming || editing) return;
           if (e.key === 'Escape') { e.stopPropagation(); onClose(); }
           else if (e.key === 'ArrowDown') { e.preventDefault(); setPick((p) => Math.min(list.length - 1, p + 1)); }
           else if (e.key === 'ArrowUp') { e.preventDefault(); setPick((p) => Math.max(0, p - 1)); }
@@ -66,7 +148,7 @@ export function SavedQueriesDialog({ connName, onClose, onOpen, onInsert }: Pale
         }}>
         <h3>★ Saved queries</h3>
         <input autoFocus className="shortcuts-search" value={q} onChange={(e) => setQ(e.target.value)}
-          placeholder="Type a few words of the name or the SQL…" />
+          placeholder="Type a few words of the name, the SQL, the connection or its folder…" />
         <div className="saved-list" ref={listRef}>
           {list.length === 0 && (
             <div className="muted pad">{q ? `No saved query matches “${q}”.` : 'No saved queries yet. In a query tab, put the cursor in a query and click ☆ Save.'}</div>
@@ -83,13 +165,13 @@ export function SavedQueriesDialog({ connName, onClose, onOpen, onInsert }: Pale
                       if (e.key === 'Escape') setRenaming(null);
                     }} onBlur={() => setRenaming(null)} />
                 ) : <b>{item.name}</b>}
-                <span className="muted small">{item.connName ? item.connName + ' · ' : ''}{item.uses ? `used ${item.uses}×` : 'not used yet'}</span>
+                <span className="muted small">{item.connName ? (folderOf(item.connName) ? folderOf(item.connName) + ' › ' : '') + item.connName + ' · ' : ''}{item.uses ? `used ${item.uses}×` : 'not used yet'}</span>
                 <span className="spacer" />
                 <span className="saved-actions">
                   <button title="Open in a new tab and run it (Ctrl+Enter)" onClick={() => open(item, true)}>▶ Run</button>
                   <button title="Open in a new tab (Enter)" onClick={() => open(item, false)}>Open</button>
                   <button title="Insert at the cursor in the current tab" onClick={() => { markUsed(item.id); onInsert(item); onClose(); }}>Insert</button>
-                  <button title="Rename" onClick={() => setRenaming({ id: item.id, name: item.name })}>✎</button>
+                  <button title="Edit the name and the SQL" onClick={() => setEditing(item)}>✎ Edit</button>
                   <button title="Delete" onClick={() => { if (window.confirm(`Delete the saved query "${item.name}"?`)) deleteSaved(item.id); }}>🗑</button>
                 </span>
               </div>
@@ -102,6 +184,9 @@ export function SavedQueriesDialog({ connName, onClose, onOpen, onInsert }: Pale
           <span className="spacer" />
           <button onClick={onClose}>Close</button>
         </div>
+        {editing && <EditSavedDialog item={editing}
+          language={connByName(editing.connName)?.type === 'mssql' ? 'sql' : 'mysql'}
+          onClose={() => { setEditing(null); setTimeout(() => listRef.current?.closest<HTMLElement>('.modal')?.querySelector<HTMLInputElement>('input')?.focus(), 0); }} />}
       </div>
     </div>
   );

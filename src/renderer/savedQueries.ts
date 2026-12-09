@@ -49,11 +49,17 @@ export function markUsed(id: string) {
   if (q) updateSaved(id, { used: Date.now(), uses: q.uses + 1 });
 }
 
-/** Every word must appear in the name or the SQL; most used and most recent first. */
-export function searchSaved(query: string): SavedQuery[] {
+/**
+ * Every word must appear in the name, the SQL, the connection it was saved from or that connection's folder
+ * (`folderOf`, looked up now, so moving the connection to another folder is followed). Most used and most recent first.
+ */
+export function searchSaved(query: string, folderOf?: (connName: string) => string | undefined): SavedQuery[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return listSaved()
-    .filter((q) => { const hay = (q.name + ' ' + q.sql).toLowerCase(); return words.every((w) => hay.includes(w)); })
+    .filter((q) => {
+      const hay = [q.name, q.sql, q.connName ?? '', (q.connName && folderOf?.(q.connName)) ?? ''].join(' ').toLowerCase();
+      return words.every((w) => hay.includes(w));
+    })
     .sort((a, b) => {
       const an = words.length && words.every((w) => a.name.toLowerCase().includes(w)) ? 1 : 0;
       const bn = words.length && words.every((w) => b.name.toLowerCase().includes(w)) ? 1 : 0;

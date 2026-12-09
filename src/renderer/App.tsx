@@ -39,7 +39,7 @@ const ERROR_TITLES: Record<string, string> = {
 const TABS_KEY = 'app.openTabs';
 interface PersistedTabs {
   active: string | null;
-  tabs: { id: string; connId: string; title: string; filePath?: string; sql: string; savedSql?: string; named?: 'user' | 'auto' }[];
+  tabs: { id: string; connId: string; title: string; filePath?: string; sql: string; savedSql?: string; named?: 'user' | 'auto'; savedId?: string }[];
 }
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
@@ -137,7 +137,7 @@ export function App() {
         texts.current.set(t.id, t.sql);
         if (t.filePath && typeof t.savedSql === 'string') savedTexts.current.set(t.id, t.savedSql);
       }
-      setTabs(list.map((t) => ({ id: t.id, connId: t.connId, title: t.title, initialSql: t.sql, filePath: t.filePath, named: t.named })));
+      setTabs(list.map((t) => ({ id: t.id, connId: t.connId, title: t.title, initialSql: t.sql, filePath: t.filePath, named: t.named, savedId: t.savedId })));
       setDirty(Object.fromEntries(list.filter((t) => t.filePath && t.sql !== t.savedSql).map((t) => [t.id, true])));
       setActiveTabId(list.some((t) => t.id === saved.active) ? saved.active : list[0]?.id ?? null);
     } catch { /* corrupt: start fresh */ }
@@ -150,7 +150,7 @@ export function App() {
       const data: PersistedTabs = {
         active: activeIdRef.current,
         tabs: tabsRef.current.map((t) => ({
-          id: t.id, connId: t.connId, title: t.title, filePath: t.filePath, named: t.named,
+          id: t.id, connId: t.connId, title: t.title, filePath: t.filePath, named: t.named, savedId: t.savedId,
           sql: texts.current.get(t.id) ?? t.initialSql,
           savedSql: savedTexts.current.get(t.id),
         })),
@@ -212,12 +212,12 @@ export function App() {
   const currentConnId = activeTab?.connId ?? activeConnId;
 
   // ---------- tabs ----------
-  const openTab = useCallback((connId: string | null, sql = '', autoRun = false, title?: string) => {
+  const openTab = useCallback((connId: string | null, sql = '', autoRun = false, title?: string, savedId?: string) => {
     if (!connId) { setStatus('Select a connection in the sidebar first.'); return; }
     const conn = connections.find((c) => c.id === connId);
     const n = tabs.filter((t) => t.connId === connId).length + 1;
     // A tab opened with a name (saved query, double-clicked table) keeps it; others are named after their table.
-    const tab: TabState = { id: newTabId(), connId, title: title ?? `${conn?.name ?? 'SQL'} ${n}`, initialSql: sql, autoRun, named: title ? 'user' : undefined };
+    const tab: TabState = { id: newTabId(), connId, title: title ?? `${conn?.name ?? 'SQL'} ${n}`, initialSql: sql, autoRun, named: title ? 'user' : undefined, savedId };
     setTabs((t) => [...t, tab]);
     setActiveTabId(tab.id);
     setActiveConnId(connId);
@@ -569,6 +569,7 @@ Double-click to rename`}
                   sessions={sessions}
                   onConnect={(id) => connect(id, undefined, true)}
                   onAutoTitle={(table) => autoTitle(t.id, table)}
+                  onLinkSaved={(savedId, name) => { setTabs((list) => list.map((x) => (x.id === t.id ? { ...x, savedId, title: x.filePath ? x.title : name, named: x.filePath ? x.named : 'user' } : x))); setTimeout(persistTabs, 0); }}
                   rowLimit={settings.selectLimit}
                   onRowLimit={async (n) => {
                     try { const saved = await unwrap(api.settings.save({ ...settings, selectLimit: n })); setSettings(saved); }
@@ -678,8 +679,9 @@ Double-click to rename`}
       {showSaved && (
         <SavedQueriesDialog
           connName={connById(currentConnId ?? null)?.name ?? null}
+          connections={connections}
           onClose={() => setShowSaved(false)}
-          onOpen={(q, run) => openTab(currentConnId ?? null, q.sql, run, q.name)}
+          onOpen={(q, run) => openTab(currentConnId ?? null, q.sql, run, q.name, q.id)}
           onInsert={(q) => insertIntoEditor(q.sql)}
         />
       )}
