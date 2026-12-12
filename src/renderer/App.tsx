@@ -587,8 +587,8 @@ export function App() {
         <div className="workspace">
           <TabBar tabs={tabs} activeId={activeTabId} connections={connections} sessions={sessions} dirty={dirty}
             grouped={settings.tabGroups !== false} renaming={renaming} onRenaming={setRenaming} onFinishRename={finishRename}
-            onSelect={showTab} onClose={closeTab} onCloseGroup={closeGroup} onNewTab={(id) => openTab(id)}
-            onConnect={(id) => connect(id)} onDisconnect={disconnect} onStatus={setStatus} />
+            onSelect={showTab} onSelectConnection={selectConnection} onClose={closeTab} onCloseGroup={closeGroup} onNewTab={(id) => openTab(id)}
+            onConnect={(id) => connect(id)} onDisconnect={disconnect} />
           <div className="tab-content">
             {tabs.length === 0 && (
               <div className="empty welcome">

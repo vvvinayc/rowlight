@@ -19,7 +19,7 @@ const GROUPS: { title: string; items: [keys: string, what: string, how?: string]
       ['Tab colours', 'Automatic: PROD red, DR orange, UAT / staging yellow, dev green', "Comes from the connection name. To choose another colour, or none: ✎ Edit the connection → Colour (A = automatic, ∅ = no colour)."],
       ['Ctrl+Tab / Ctrl+Shift+Tab', 'Next / previous tab of the same connection'],
       ['Ctrl+Alt+→ / Ctrl+Alt+←', 'Next / previous connection (the tab you used last there)'],
-      ['Click a group name in the tab bar', 'Fold / show the tabs of that connection', "Tabs are grouped by connection when two or more connections have tabs. Right-click a group: new tab, close all its tabs, disconnect. The number at the right end lists all open tabs. Settings → Group query tabs by connection switches it off."],
+      ['Click a connection above the tabs', 'Show its tabs, at the one you used last', "Shown when two or more connections have tabs: connections on top, the tabs of the open connection below. Right-click a connection: new tab, close all its tabs, disconnect. The number at the right end lists all open tabs. Settings → Connections above the tabs switches it off."],
       ['Mouse wheel on the tab bar', 'Scroll the tabs'],
       ['Ctrl+W', 'Close the current tab'],
       ['Middle-click a tab', 'Close that tab'],

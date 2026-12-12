@@ -569,13 +569,13 @@ button .ri + span, button .ri + b { margin-left: 5px; }
 .tabbar::-webkit-scrollbar-track { background: transparent; }
 .tab { flex: none; }
 .tab.active .tab-title { font-weight: 600; }
-.tab-group { display: flex; flex: none; margin-right: 6px; border-right: 1px solid var(--border); }
-/* The connection name stays visible while its tabs scroll; the margin keeps the open tab from hiding under it. */
-.tab-group-head { position: sticky; left: 0; z-index: 1; display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: none; border-top: 3px solid; border-right: 1px solid var(--border); border-radius: 0; background: var(--bg3); color: var(--text); font-size: 12px; white-space: nowrap; }
-.tab-group.current .tab-group-head { font-weight: 600; }
-.tab-group .tab { scroll-margin-left: 260px; }
-.tab-group-name { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
-.tab-count { font-size: 11px; font-weight: 400; padding: 0 6px; border-radius: 8px; background: var(--bg); color: var(--muted); }
+.tab-rows { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.conn-row { display: flex; gap: 6px; padding: 4px 6px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--border); }
+.conn-tab { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 2px 10px; border: 1px solid transparent; border-radius: 13px; background: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.conn-tab:hover { background: var(--hover); color: var(--text); }
+.conn-tab.active { background: var(--bg); color: var(--text); font-weight: 600; border-color: var(--accent); }
+.conn-dot { width: 9px; height: 9px; border: 2px solid; border-radius: 50%; }
+.tab-count { font-size: 11px; font-weight: 400; padding: 0 6px; border-radius: 8px; background: var(--bg3); color: var(--muted); }
 .tab-list-anchor { position: relative; flex: none; display: flex; border-left: 1px solid var(--border); }
 .tab-list-btn { border: none; border-radius: 0; background: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 10px; }
 .dropdown.tab-list { left: auto; right: 0; max-height: 70vh; overflow: auto; min-width: 280px; max-width: 460px; }

@@ -111,9 +111,9 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
             <input type="number" min={0} value={limit} onChange={(e) => setLimit(e.target.value)} autoFocus />
           </label>
           <p className="muted small">MySQL: “LIMIT n” is appended. SQL Server: “SET ROWCOUNT n” is used for read-only batches without TOP.</p>
-          <label className="check" title="One group per connection; click its name to fold it">
+          <label className="check" title="Off: all tabs in one row, each with its connection in front">
             <input type="checkbox" checked={tabGroups} onChange={(e) => setTabGroups(e.target.checked)} />
-            <span>Group query tabs by connection <span className="muted small">— when two or more connections have tabs</span></span>
+            <span>Connections above the tabs <span className="muted small">— with two or more connections; below are only the tabs of the open one</span></span>
           </label>
           <label>Updates {version && <span className="muted">(installed: {version})</span>}
             <select value={mode} onChange={(e) => setMode(e.target.value as UpdateMode)}>

@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.17.6. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.17.7. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -97,11 +97,11 @@ Expand a connection to see databases → tables → columns. Click a table to op
 ### Tabs
 
 - **Tabs per connection:** each tab belongs to one connection; its name shows in the tab title.
-- **Tab groups:** when two or more connections have tabs, the tabs are grouped by connection, in the connection's colour, with its name and the number of tabs.
-  - **Click the group's name** to fold or show its tabs. The group of the open tab is always shown.
+- **Connections on top, tabs below:** when two or more connections have tabs, the top row shows the connections with their number of tabs, and the row below shows only the tabs of the open connection.
+  - **Click a connection** to go to the tab you used last there. A filled dot means connected, a ring means not connected.
   - **Right-click it** for a new tab there, **Close all tabs** (asks first), Connect / Disconnect.
-  - Folded groups stay folded after a restart. **Settings → Group query tabs by connection** switches groups off.
-- **Finding a tab:** the tab bar always scrolls to the open tab, and the mouse wheel scrolls it. The **number at the right end** lists all open tabs by connection.
+  - **Settings → Connections above the tabs** switches this off: all tabs are then in one row, each with its connection in front.
+- **Finding a tab:** both rows always scroll to what is open, and the mouse wheel scrolls them. The **number at the right end** lists all open tabs by connection.
 - **With the keyboard:**
   - **Ctrl+Tab / Ctrl+Shift+Tab**: next / previous tab of the same connection;
   - **Ctrl+Alt+→ / Ctrl+Alt+←**: next / previous connection, at the tab you used last there.
@@ -322,7 +322,7 @@ Run the same query on two connections and see the differences.
 ## 17. Settings
 
 - **Auto-LIMIT** for SELECTs (0 = off): the same value as **Rows ▾** in the query toolbar.
-- **Group query tabs by connection** (on by default).
+- **Connections above the tabs** (on by default).
 - **Updates:** automatic or manual, **Check for updates now**.
 - **Smart features** (each can be switched off; **All off** switches all of them off):
   - clause-aware suggestions;
