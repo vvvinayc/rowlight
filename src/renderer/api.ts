@@ -1,7 +1,7 @@
 // Typed access to the preload API. Every call returns Result<T>; `unwrap` throws an ApiError instead.
 
 import type {
-  AppError, ChangeSet, TableDetails, SshProfile, UpdateStatus, ColumnInfo, McpShareInfo, ConnectionConfig, HistoryEntry, QueryRunResult, Result, Secrets, SessionInfo, Settings, TableInfo,
+  AppError, ChangeSet, ClaudeUsage, TableDetails, SshProfile, UpdateStatus, ColumnInfo, McpShareInfo, ConnectionConfig, HistoryEntry, QueryRunResult, Result, Secrets, SessionInfo, Settings, TableInfo,
 } from '../shared/types';
 
 type P<T> = Promise<Result<T>>;
@@ -68,6 +68,7 @@ interface Api {
     start(id: string): P<McpShareInfo>;
     stop(id: string): P<void>;
     list(): P<McpShareInfo[]>;
+    usage(): P<Record<string, ClaudeUsage>>;
     desktopStatus(id: string): P<DesktopStatus>;
     addDesktop(id: string): P<DesktopStatus>;
     removeDesktop(id: string): P<DesktopStatus>;
@@ -91,6 +92,10 @@ interface Api {
     install(): P<void>;
     openReleases(): P<void>;
   };
+  /** Save dialog + write; the path, or null when cancelled. */
+  exportSaved(text: string): P<string | null>;
+  /** Open dialog; the file's text, or null when cancelled. */
+  importSaved(): P<string | null>;
   openFile(): P<{ path: string; content: string } | null>;
   saveFile(filePath: string | null, content: string, suggestedName: string): P<string | null>;
   exportResult(format: 'csv' | 'xlsx', columns: string[], rows: unknown[][], name: string): P<string | null>;

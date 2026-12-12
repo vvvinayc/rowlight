@@ -8,11 +8,14 @@ interface Props {
   connId: string | null;
   connName: string;
   version: number; // bump to reload
+  /** Only the queries Claude ran. */
+  aiOnly: boolean;
+  onAiOnly(v: boolean): void;
   onInsert(sql: string): void;
   onClose(): void;
 }
 
-export function HistoryPanel({ connId, connName, version, onInsert, onClose }: Props) {
+export function HistoryPanel({ connId, connName, version, aiOnly, onAiOnly, onInsert, onClose }: Props) {
   const [items, setItems] = useState<HistoryEntry[]>([]);
   const [q, setQ] = useState('');
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
@@ -28,7 +31,7 @@ export function HistoryPanel({ connId, connName, version, onInsert, onClose }: P
     unwrap(api.history.get(connId)).then(setItems).catch(() => setItems([]));
   }, [connId, version]);
 
-  const shown = q ? items.filter((h) => h.sql.toLowerCase().includes(q.toLowerCase())) : items;
+  const shown = items.filter((h) => (!aiOnly || h.source === 'ai') && (!q || h.sql.toLowerCase().includes(q.toLowerCase())));
 
   return (
     <div className="history">
@@ -39,7 +42,9 @@ export function HistoryPanel({ connId, connName, version, onInsert, onClose }: P
         <button onClick={onClose}>✕</button>
       </div>
       <input className="sidebar-search" placeholder="Search history…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <label className="history-ai check small"><input type="checkbox" checked={aiOnly} onChange={(e) => onAiOnly(e.target.checked)} /> Only queries run by Claude</label>
       <div className="history-list">
+        {connId && aiOnly && !shown.length && <div className="muted pad">Claude ran no {q ? 'matching ' : ''}query here.</div>}
         {!connId && <div className="muted pad">Select a connection.</div>}
         {shown.map((h, i) => (
           <div key={h.ts + ':' + i} className={'history-item' + (h.ok ? '' : ' err')} onDoubleClick={() => onInsert(h.sql)} title="Double-click to insert into the editor">

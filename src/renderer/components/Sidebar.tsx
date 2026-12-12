@@ -12,9 +12,11 @@ interface Props {
   connections: ConnectionConfig[];
   sessions: Record<string, SessionInfo>;
   connecting: Record<string, boolean>;
-  shared: Record<string, unknown>;
+  shared: Record<string, { queries: number }>;
   activeConnId: string | null;
   onSelect(id: string): void;
+  /** ✦: start / stop sharing with Claude. */
+  onToggleShare(id: string): void;
   onConnect(id: string): void;
   onDisconnect(id: string): void;
   /** New connection; with a folder when started from a folder ("New connection here"). */
@@ -188,6 +190,12 @@ export function Sidebar(p: Props) {
                 const c = folderMenu.conn;
                 return <>
                   <button className="ctx-item" onClick={() => { setFolderMenu(null); setFolderAsk({ title: `Move “${c.name}” to folder`, value: c.folder ?? '', onOk: (v) => p.onSetFolder(c, v) }); }}>📁 Move to folder…</button>
+                  {p.sessions[c.id]
+                    ? <>
+                      <button className="ctx-item" onClick={() => { setFolderMenu(null); p.onToggleShare(c.id); }}>✦ {p.shared[c.id] ? 'Stop sharing with Claude' : 'Share with Claude'}</button>
+                      <button className="ctx-item" onClick={() => { setFolderMenu(null); p.onDisconnect(c.id); }}>⏏ Disconnect</button>
+                    </>
+                    : <button className="ctx-item" onClick={() => { setFolderMenu(null); p.onConnect(c.id); }}>▶ Connect</button>}
                   <button className="ctx-item" onClick={() => { setFolderMenu(null); p.onEdit(c); }}>✎ Edit connection</button>
                 </>;
               })()}
@@ -246,21 +254,27 @@ export function Sidebar(p: Props) {
                 onClick={() => { p.onSelect(c.id); if (s) toggle(ckey); }}
                 onDoubleClick={() => !s && p.onConnect(c.id)}>
                 <span className={'dot ' + (s ? 'on' : p.connecting[c.id] ? 'busy' : 'off')} />
-                <span className="label" title={`${c.type} · ${c.user}@${c.host}:${c.port}${c.ssh.enabled ? (c.ssh.profileId ? ' via SSH profile' : ' via ' + c.ssh.host) : ''}`}>{c.name}</span>
+                <span className="label" title={`${c.name}\n${c.folder ? 'Folder: ' + c.folder + '\n' : ''}${c.type === 'mysql' ? 'MySQL' : 'SQL Server'} · ${c.user}@${c.host}:${c.port}${c.ssh.enabled ? (c.ssh.profileId ? ' via SSH profile' : ' via ' + c.ssh.host) : ''}`}>{c.name}</span>
                 {c.readOnly && <span className="badge ro" title="Read-only">RO</span>}
-                {!!p.shared[c.id] && <span className="badge ai" title="Shared with Claude (read-only MCP server running)">✦ AI</span>}
-                <span className="node-actions" onClick={(e) => e.stopPropagation()}>
+                {!!p.shared[c.id] && <button className="badge ai" title={`Shared with Claude (read-only) · ${p.shared[c.id].queries} requests so far\nClick: stop sharing`}
+                  onClick={(e) => { e.stopPropagation(); p.onToggleShare(c.id); }}>✦ {p.shared[c.id].queries}</button>}
+                <span className={'node-actions' + (p.activeConnId === c.id ? ' row' : '')} onClick={(e) => e.stopPropagation()}>
                   {s ? (
                     <>
                       <button title={`New query tab for ${c.name}`} onClick={() => p.onNewTab(c.id)}>SQL</button>
+                      {p.activeConnId === c.id && <>
+                      <button className={p.shared[c.id] ? 'ai-on' : ''} title={p.shared[c.id] ? 'Shared with Claude. Click: stop sharing' : 'Share with Claude (read-only)'} onClick={() => p.onToggleShare(c.id)}><Icon name="sparkle" /></button>
                       <button title="Reload databases and tables" onClick={() => refresh(c.id)}><Icon name="refresh" /></button>
                       <button title="Disconnect" onClick={() => p.onDisconnect(c.id)}><Icon name="disconnect" /></button>
+                      </>}
                     </>
                   ) : (
                     <button title="Connect" disabled={p.connecting[c.id]} onClick={() => p.onConnect(c.id)}>{p.connecting[c.id] ? '…' : 'Connect'}</button>
                   )}
+                  {p.activeConnId === c.id && <>
                   <button title="Edit" onClick={() => p.onEdit(c)}><Icon name="edit" /></button>
                   <button title="Delete" onClick={() => p.onDelete(c)}><Icon name="trash" /></button>
+                  </>}
                 </span>
               </div>
               {isOpen && errors[ckey] && <div className="node err" style={{ paddingLeft: 24 }}>{errors[ckey]}</div>}

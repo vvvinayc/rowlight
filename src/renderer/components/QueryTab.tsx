@@ -11,7 +11,7 @@ import { Icon, MenuButton } from './Icon';
 import { compareTables, isReadOnlyQuery } from '../../shared/compare';
 import { allNumbers, isTextType, listColumn, listPaste, pastedList, toSqlList } from '../../shared/pasteList';
 import { findParams, fillParams } from '../../shared/sqlParams';
-import { formatEditor, minifyJsonInEditor, monaco, registerEditorContext, statementsWithoutWhere, updateHints } from '../monacoSetup';
+import { applyCommentFix, suggestCommentFix, type CommentFix, formatEditor, minifyJsonInEditor, monaco, registerEditorContext, statementsWithoutWhere, updateHints } from '../monacoSetup';
 import { closestNames, fixBareStars, maskSql, parseMissingName, replaceName, smartStatements, statementAt, withSemicolons, type MissingName } from '../../shared/sqlSmart';
 import { parseTableRefs, baseName } from '../../shared/sqlAssist';
 import { smart } from '../smart';
@@ -118,6 +118,8 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   dbRef.current = db;
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<QueryRunResult | null>(null);
+  /** One-line SQL whose "--" comment hides the rest: the proposed layout, shown before it is used. */
+  const [commentFix, setCommentFix] = useState<CommentFix | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [paramAsk, setParamAsk] = useState<{ names: string[]; textNames: string[]; resolve(v: Record<string, string> | null): void } | null>(null);
   const [saving2, setSavingQuery] = useState<string | null>(null);
@@ -558,7 +560,9 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   doFormatRef.current = () => {
     if (!editorRef.current) return;
     const err = formatEditor(editorRef.current);
-    if (err) setError(err);
+    if (!err) return;
+    const fix = suggestCommentFix(editorRef.current);
+    if (fix) setCommentFix(fix); else setError(err);
   };
 
   /** Saves the pending changes of one result (one transaction), then reloads what the save made out of date. */
@@ -696,6 +700,23 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   return (
     <div className="query-tab" style={{ display: active ? 'flex' : 'none' }}>
       {saving2 !== null && <SaveQueryDialog sql={saving2} connName={conn.name} savedId={tab.savedId} onSaved={(q) => onLinkSaved?.(q.id, q.name)} onStatus={onStatus} onClose={() => { setSavingQuery(null); editorRef.current?.focus(); }} />}
+      {commentFix && (
+        <div className="modal-backdrop">
+          <div className="modal wide" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setCommentFix(null); editorRef.current?.focus(); } }}>
+            <h3>The line breaks are missing</h3>
+            <p>A <code>--</code> comment goes on to the end of its line. Here that hides the rest of the query, so it cannot be formatted or run.
+              Rowlight put the line breaks back where the comments most likely ended. <b>Check that only these parts are comments:</b></p>
+            <ul className="comment-fix-list">{commentFix.comments.map((c, i) => <li key={i}><code>{c}</code></li>)}</ul>
+            <textarea className="value-viewer sql-gen comment-fix-sql" readOnly value={commentFix.text} />
+            <div className="modal-actions">
+              <span className="muted small">Ctrl+Z in the editor undoes it.</span>
+              <span className="spacer" />
+              <button onClick={() => { setCommentFix(null); editorRef.current?.focus(); }}>Cancel</button>
+              <button className="primary" autoFocus onClick={() => { if (editorRef.current) applyCommentFix(editorRef.current, commentFix); setCommentFix(null); setError(null); }}>Fix and format</button>
+            </div>
+          </div>
+        </div>
+      )}
       {picker && <ComparePicker self={conn} connections={connections} connected={sessions}
         onClose={() => { setPicker(false); editorRef.current?.focus(); }}
         onPick={(id) => { setPicker(false); runCompareRef.current(id); }} />}

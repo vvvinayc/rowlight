@@ -33,7 +33,7 @@ export class McpShare {
   private tabId = AI_TAB_PREFIX + crypto.randomUUID();
   info?: McpShareInfo;
 
-  constructor(private session: DbSession, private onActivity: () => void) {}
+  constructor(private session: DbSession, private onActivity: (tool: string, ok: boolean) => void) {}
 
   async start(): Promise<McpShareInfo> {
     this.server = http.createServer((req, res) => {
@@ -147,6 +147,7 @@ export class McpShare {
 
   private async callTool(name: string, args: Record<string, unknown>) {
     const text = (t: string, isError = false) => ({ content: [{ type: 'text', text: t }], isError });
+    let done = false;
     try {
       // The timer starts when the tool actually runs; the next call waits until the DB call has
       // really finished (after a timeout we cancel it, which ends it quickly).
@@ -156,12 +157,14 @@ export class McpShare {
         return withTimeout(inner, TIMEOUT_MS, () => this.session.cancel(this.tabId));
       });
       this.queue = work.catch(() => {}).then(() => inner?.catch(() => {}));
-      return text(await work);
+      const out = text(await work);
+      done = true;
+      return out;
     } catch (e) {
       return text(toAppError(e).message, true);
     } finally {
       if (this.info) this.info.queries++;
-      this.onActivity();
+      this.onActivity(name, done);
     }
   }
 

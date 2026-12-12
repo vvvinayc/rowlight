@@ -15,6 +15,7 @@ import { McpShare } from './mcpServer';
 import { migrateOldData, relinkClaudeEntries } from './migrate';
 import { decryptV10, legacyKeys } from './secretRepair';
 import * as updater from './updater';
+import { addClaudeUse, claudeUsage, forgetClaudeUse } from './claudeUsage';
 import { addToCode, codeStatus, removeFromCode } from './claudeCode';
 import { addToDesktop, clearShares, desktopStatus, publishShare, removeFromDesktop, unpublishShare } from './claudeDesktop';
 import * as store from './store';
@@ -103,6 +104,7 @@ function registerIpc() {
   handle('connections:delete', async (id: string) => {
     await closeSession(id);
     store.deleteConnection(id);
+    forgetClaudeUse(id);
   });
   handle('connections:forgetHostKey', (id: string) => {
     const c = store.getConnection(id);
@@ -207,7 +209,9 @@ function registerIpc() {
   handle('mcp:start', async (id: string) => {
     const existing = shares.get(id);
     if (existing?.info) return existing.info;
-    const share = new McpShare(session(id), () => {
+    claudeUsage(); // loads the counts (first time: from the history) before this share adds to them
+    const share = new McpShare(session(id), (tool, ok) => {
+      addClaudeUse(id, tool, ok);
       win?.webContents.send('history:changed', { connectionId: id });
       win?.webContents.send('mcp:changed', { connectionId: id });
     });
@@ -223,6 +227,7 @@ function registerIpc() {
   handle('mcp:addCode', (id: string) => addToCode(id, session(id).config.name));
   handle('mcp:removeCode', (id: string) => removeFromCode(id));
   handle('mcp:stop', (id: string) => stopShare(id));
+  handle('mcp:usage', () => claudeUsage());
   handle('mcp:list', () => [...shares.values()].map((s) => s.info!).filter(Boolean));
 
   handle('file:open', async () => {
@@ -241,6 +246,19 @@ function registerIpc() {
     }
     fs.writeFileSync(target, content, 'utf8');
     return target;
+  });
+  // Saved queries as a file (the window builds / reads the text; here only the dialog and the disk).
+  handle('saved:export', async (text: string) => {
+    const r = await dialog.showSaveDialog(win!, { title: 'Export saved queries', defaultPath: `saved-queries-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: 'Saved queries (JSON)', extensions: ['json'] }] });
+    if (r.canceled || !r.filePath) return null;
+    fs.writeFileSync(r.filePath, String(text), 'utf8');
+    return r.filePath;
+  });
+  handle('saved:import', async () => {
+    const r = await dialog.showOpenDialog(win!, { title: 'Import saved queries', properties: ['openFile'], filters: [{ name: 'Saved queries (JSON)', extensions: ['json'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    if (fs.statSync(r.filePaths[0]).size > 20 * 1024 * 1024) throw new Error('The file is larger than 20 MB.');
+    return fs.readFileSync(r.filePaths[0], 'utf8').replace(/^\uFEFF/, '');
   });
   handle('clipboard:write', (text: string) => clipboard.writeText(String(text)));
   handle('clipboard:read', () => clipboard.readText());

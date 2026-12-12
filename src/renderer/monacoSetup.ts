@@ -13,6 +13,7 @@ import 'monaco-editor/editor/common/standaloneStrings.js';
 import 'monaco-editor/languages/definitions/mysql/register.js';
 import 'monaco-editor/languages/definitions/sql/register.js';
 import { format as formatSqlText } from 'sql-formatter';
+import { fixOneLineComments } from '../shared/oneLineSql';
 import { jsonError, looksLikeJson, minifyJson, prettyJson } from '../shared/jsonFormat';
 import { metaCache } from './metaCache';
 import { baseName, isTablePosition, joinOnTarget, makeAlias, parseTableRefs, statementAt, suggestJoinConditions, type TableRef } from '../shared/sqlAssist';
@@ -485,6 +486,27 @@ export function formatEditor(editor: monaco.editor.IStandaloneCodeEditor): strin
   } catch (e) {
     return 'Could not format: ' + String((e as Error).message ?? e).split('\n')[0];
   }
+}
+
+export interface CommentFix { range: monaco.Range; text: string; comments: string[] }
+
+/** Format failed because the SQL lost its line breaks after a "--" comment: the formatted SQL with the comments ended. */
+export function suggestCommentFix(editor: monaco.editor.IStandaloneCodeEditor): CommentFix | null {
+  const model = editor.getModel();
+  if (!model) return null;
+  const sel = editor.getSelection();
+  const range = sel && !sel.isEmpty() ? monaco.Range.lift(sel) : model.getFullModelRange();
+  const lang = model.getLanguageId();
+  let text = '';
+  const fix = fixOneLineComments(model.getValueInRange(range), (s) => { try { text = formatSql(s, lang); return true; } catch { return false; } });
+  return fix ? { range, text, comments: fix.comments } : null;
+}
+
+export function applyCommentFix(editor: monaco.editor.IStandaloneCodeEditor, f: CommentFix) {
+  editor.pushUndoStop();
+  editor.executeEdits('format', [{ range: f.range, text: f.text, forceMoveMarkers: true }]);
+  editor.pushUndoStop();
+  showFromStart(editor, f.range.getStartPosition());
 }
 
 /** Right-click → "JSON: one line": the selection (or everything) as compact JSON. */

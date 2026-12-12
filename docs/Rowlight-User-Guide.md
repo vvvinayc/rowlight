@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.17.5. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.17.6. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -14,7 +14,7 @@ Press **F1** in the app at any time for the full keyboard shortcut list with sho
 - **Tabs:**
   - after a query runs, a tab is named after its main table, with the connection in front (`KGFS Production · loan_accounts`);
   - **double-click** a tab to give it your own name, which is kept.
-- **Status bar** (bottom): the current tab's connection, database, **Read-only / Writes allowed** and the Rows setting.
+- **Status bar** (bottom): the current tab's connection, database, **Read-only / Writes allowed**, the Rows setting and **✦ what is shared with Claude** (click it for the counts, see chapter 16).
 - **Starting with no connection:** the welcome screen offers **New connection**, **Import connections**, all actions and the shortcuts.
 
 ## Contents
@@ -70,7 +70,7 @@ Press **F1** in the app at any time for the full keyboard shortcut list with sho
 **Export** writes your connections to a file to share with a colleague (passwords are not included). **Import** shows a preview first; imported connections are read-only unless the file says otherwise.
 
 ### Connect and disconnect
-**Connect** on a connection opens a query tab. **⏏** disconnects. **⟳** reloads the table list after schema changes. **✎** edits, **🗑** deletes (with its history).
+**Connect** on a connection opens a query tab. **⏏** disconnects. **⟳** reloads the table list after schema changes. **✎** edits, **🗑** deletes (with its history). **✦** shares the connection with Claude, or stops sharing. The buttons show under the connection you clicked; right-click any connection for the same actions. Long names are shown in full, and hovering shows the name, folder, user and host.
 
 ### Browsing
 Expand a connection to see databases → tables → columns. Click a table to open `SELECT * FROM table` in a new tab. The **ⓘ** next to a table shows its details (columns, keys, indexes). The search box at the top (**Search connections and tables…**) finds connections by name or folder (`dr` shows every DR connection), and tables in **all** databases of the connected ones. Folders open while you search.
@@ -97,6 +97,14 @@ Expand a connection to see databases → tables → columns. Click a table to op
 ### Tabs
 
 - **Tabs per connection:** each tab belongs to one connection; its name shows in the tab title.
+- **Tab groups:** when two or more connections have tabs, the tabs are grouped by connection, in the connection's colour, with its name and the number of tabs.
+  - **Click the group's name** to fold or show its tabs. The group of the open tab is always shown.
+  - **Right-click it** for a new tab there, **Close all tabs** (asks first), Connect / Disconnect.
+  - Folded groups stay folded after a restart. **Settings → Group query tabs by connection** switches groups off.
+- **Finding a tab:** the tab bar always scrolls to the open tab, and the mouse wheel scrolls it. The **number at the right end** lists all open tabs by connection.
+- **With the keyboard:**
+  - **Ctrl+Tab / Ctrl+Shift+Tab**: next / previous tab of the same connection;
+  - **Ctrl+Alt+→ / Ctrl+Alt+←**: next / previous connection, at the tab you used last there.
 - **Click a connection on the left** to go to its last-used tab (one opens if it has none). **Ctrl+E** or **+ Query tab** then opens more tabs for that connection. The **SQL** button on a connection always opens a new tab for it.
 - **Automatic colours** on tabs, toolbar and the left panel:
 
@@ -115,6 +123,7 @@ Expand a connection to see databases → tables → columns. Click a table to op
 
 - **No `;` needed between queries.** A blank line ends a statement when the next line starts a new one (`SELECT`, `UPDATE`…). It never splits inside brackets, strings or comments, after `UNION` / `AND` / a comma, or between `INSERT INTO t (…)` and its `SELECT`. A faint underline marks a missing `;`; **Ctrl+.** → *Add ;* adds it, and **Format** adds them all.
 - **Format (Ctrl+Shift+F or the Format button):** formats the selection, or the whole script. Keywords in capitals, one clause per line. After formatting, the view goes back to the start of the query (no sideways scrolling).
+  - **SQL that lost its line breaks:** when a query with `--` comments arrives as one line, the first `--` hides everything after it, so it can be neither formatted nor run. Format then shows where the comments most likely ended, and the formatted result. **Check the comments**, then click **Fix and format**. Nothing changes before that.
 - **`*` after columns (MySQL):** `select lads.a, lads.b, * from … lads` is a syntax error in MySQL; Rowlight sends it as `lads.*` (several tables: `a.*, b.*`). The status bar shows *"* sent as lads.*"*. **Ctrl+.** → *Use lads.** writes it into the editor.
 - **Box selection like SSMS:** hold **Alt** and drag down several lines, then type once: every line gets it. Keyboard: **Ctrl+Shift+Alt+↓**.
 - **Several cursors:** **Ctrl+Click** adds a cursor; **Ctrl+D** selects the next occurrence; **Shift+Alt+I** puts a cursor at the end of each selected line.
@@ -191,6 +200,9 @@ Write `where loan_id = :loan` and run. A box asks for `:loan` and shows exactly 
   - **✎ Edit** changes the name and the SQL (in a SQL editor with colours; **Format**, **Ctrl+S** saves). The use count is kept.
 - **Update from a tab:** a tab opened from a saved query remembers it. Change the SQL and click **☆ Save**: **Update “name”** replaces the saved SQL, **Save as new** (with another name) keeps both.
 - Most-used queries come first. Saved queries are stored encrypted on this PC.
+- **Export… / Import…** (at the bottom of the list) share them with a colleague or another PC:
+  - Export writes the queries shown (type a search first to export only some) to a .json file. **The file is plain text, not encrypted.**
+  - Import adds the new ones and skips those you already have. If a name exists with different SQL, it asks: **Keep both** (the imported one becomes `name (2)`) or **Replace mine**.
 
 ## 10. Results grid
 
@@ -246,10 +258,13 @@ Write `where loan_id = :loan` and run. A box asks for `:loan` and shows exactly 
 Results from one table with a primary key are editable when the connection is **not** read-only:
 
 - **F2**, Enter or just typing edits a cell; **Delete** sets NULL; **Esc** cancels.
+- **Text with several lines** (e.g. a stored query) keeps its line breaks. Such a value opens in a larger editor (**Ctrl+Enter** = OK, **Esc** = cancel). **Alt+Enter** while editing starts a new line; right-click → **Edit in a larger box…** works for any value.
 - **Ctrl+V** pastes without opening the cell, like Excel:
   - one value goes into every selected cell (select several to fill them all);
   - a block copied from Excel or the grid (tabs and lines) fills from the top-left selected cell, across and down;
   - `NULL` pastes NULL;
+  - a cell copied from the grid is pasted back exactly, line breaks included;
+  - text with several lines from elsewhere asks: **All in this cell** or **One line per row**;
   - cells that can't be edited are skipped, and the status bar says how many.
 - **+ Row** adds an empty row right below the selected row, **− Delete row** marks rows for deletion, **⧉ Duplicate** copies the selected rows as new rows right below them (primary key left empty). New rows stay below their row when you sort or filter.
 - The pending-changes panel has **Show SQL** and **Copy SQL** (copies the INSERT / UPDATE / DELETE statements; nothing is run).
@@ -294,16 +309,20 @@ Run the same query on two connections and see the differences.
 
 ## 16. Share with Claude
 
-**✦ Share with Claude** (toolbar) lets Claude (desktop app or Claude Code in VS Code) run **read-only** queries on this connection.
+**✦ Share with Claude** lets Claude (desktop app or Claude Code in VS Code) run **read-only** queries on this connection.
 
 - **Step 1 (once):** add Rowlight to Claude Desktop or Claude Code with the button.
-- **Step 2:** **Start sharing** each time you want Claude to use the connection; **Stop sharing** ends it.
+- **Step 2:** click **✦** on the connection (left panel) to start sharing; click it again to stop. The first time, this opens the setup of step 1. **⋮ → Share with Claude** in the toolbar opens the full dialog.
+- **Claude activity:** click **✦** in the status bar (or ☰ Menu → Claude activity). It shows how many connections are shared now and, per connection, Claude's queries today and in total, table look-ups, failed queries and the last use. Each connection has an on/off switch there. **Queries** opens the history with only the queries Claude ran.
+  - The small number next to ✦ on a connection counts Claude's requests (queries and look-ups) since you started sharing.
+  - The totals start with the Claude queries still in your history.
 - Local only (127.0.0.1), a new secret token each time, read-only on the server too.
-- **PROD / DR connections** ask you to tick *"I understand"* first: the rows Claude asks for are sent to Claude (Anthropic) and leave this PC. Check your company's data policy before sharing customer data.
+- **PROD / DR connections** ask for your OK first: the rows Claude asks for are sent to Claude (Anthropic) and leave this PC. Check your company's data policy before sharing customer data.
 
 ## 17. Settings
 
 - **Auto-LIMIT** for SELECTs (0 = off): the same value as **Rows ▾** in the query toolbar.
+- **Group query tabs by connection** (on by default).
 - **Updates:** automatic or manual, **Check for updates now**.
 - **Smart features** (each can be switched off; **All off** switches all of them off):
   - clause-aware suggestions;
@@ -328,6 +347,8 @@ The most used ones. **F1** shows all of them, with a search box.
 | Ctrl+Enter | Run the statement under the cursor (or the selection) |
 | Ctrl+Shift+Enter | Run the whole script |
 | Ctrl+E / Ctrl+W | New tab / close tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab of this connection |
+| Ctrl+Alt+→ / Ctrl+Alt+← | Next / previous connection |
 | Ctrl+P | Saved queries |
 | Ctrl+Shift+F | Format (SQL or JSON) |
 | Ctrl+. | Quick fix on an underlined word |

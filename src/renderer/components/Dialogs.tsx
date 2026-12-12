@@ -79,6 +79,7 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
   { settings: Settings; theme: ThemePref; onTheme(t: ThemePref): void; onSave(s: Settings): void; onCancel(): void }) {
   const [limit, setLimit] = useState(String(settings.selectLimit));
   const [mode, setMode] = useState<UpdateMode>(settings.autoUpdate ?? 'auto');
+  const [tabGroups, setTabGroups] = useState(settings.tabGroups !== false);
   const [smartOn, setSmartOn] = useState<SmartSettings>(() => smartFrom(settings));
   const allOff = SMART_KEYS.every((k) => !smartOn[k]);
   const setAll = (v: boolean) => setSmartOn(Object.fromEntries(SMART_KEYS.map((k) => [k, v])) as unknown as SmartSettings);
@@ -96,7 +97,7 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
   }[upd.state];
   return (
     <div className="modal-backdrop">
-      <form className="modal" onSubmit={(e) => { e.preventDefault(); onSave({ selectLimit: Number(limit) || 0, autoUpdate: mode, smart: smartOn }); }}>
+      <form className="modal" onSubmit={(e) => { e.preventDefault(); onSave({ selectLimit: Number(limit) || 0, autoUpdate: mode, tabGroups, smart: smartOn }); }}>
         <h3>Settings</h3>
         <div className="form">
           <label>Theme
@@ -110,6 +111,10 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
             <input type="number" min={0} value={limit} onChange={(e) => setLimit(e.target.value)} autoFocus />
           </label>
           <p className="muted small">MySQL: “LIMIT n” is appended. SQL Server: “SET ROWCOUNT n” is used for read-only batches without TOP.</p>
+          <label className="check" title="One group per connection; click its name to fold it">
+            <input type="checkbox" checked={tabGroups} onChange={(e) => setTabGroups(e.target.checked)} />
+            <span>Group query tabs by connection <span className="muted small">— when two or more connections have tabs</span></span>
+          </label>
           <label>Updates {version && <span className="muted">(installed: {version})</span>}
             <select value={mode} onChange={(e) => setMode(e.target.value as UpdateMode)}>
               <option value="auto">Download new versions automatically (install on restart)</option>

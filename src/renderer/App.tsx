@@ -2,11 +2,14 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConnectionConfig, McpShareInfo, Secrets, SessionInfo, Settings, SshProfile, SshPromptRequest } from '../shared/types';
-import { colorOf, defaultReadOnlyForName, DEFAULT_SELECT_LIMIT } from '../shared/defaults';
+import { defaultReadOnlyForName, DEFAULT_SELECT_LIMIT } from '../shared/defaults';
 import { getThemePref, setThemePref, type ThemePref } from './theme';
 import { api, ApiError, errorText, unwrap } from './api';
 import { metaCache } from './metaCache';
 import { Sidebar } from './components/Sidebar';
+import { TabBar } from './components/TabBar';
+import { ClaudeUsageDialog } from './components/ClaudeUsageDialog';
+import { nextConnectionTab, nextTab, tabAfterClose } from '../shared/tabGroups';
 import { ConnectionDialog } from './components/ConnectionDialog';
 import { QueryTab, type EditorHandle, type TabState } from './components/QueryTab';
 import { HistoryPanel } from './components/HistoryPanel';
@@ -83,6 +86,8 @@ export function App() {
   const changeTheme = (t: ThemePref) => { setThemePref(t); setTheme(t); };
   const [shares, setShares] = useState<Record<string, McpShareInfo>>({});
   const [shareFor, setShareFor] = useState<string | null>(null);
+  const [showClaude, setShowClaude] = useState(false);
+  const [historyAi, setHistoryAi] = useState(false); // History: only what Claude ran
   const [showExport, setShowExport] = useState(false);
   const [details, setDetails] = useState<{ connId: string; db: string; table: string } | null>(null);
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
@@ -247,16 +252,52 @@ export function App() {
     const idx = tabs.findIndex((t) => t.id === id);
     const rest = tabs.filter((t) => t.id !== id);
     setTabs(rest);
-    if (activeTabId === id) setActiveTabId(rest[Math.min(idx, rest.length - 1)]?.id ?? null);
+    const next = settings.tabGroups !== false ? tabAfterClose(tabs, id) : rest[Math.min(idx, rest.length - 1)];
+    if (activeTabId === id) setActiveTabId(next?.id ?? null);
+  }
+
+  function showTab(t: TabState | undefined) {
+    if (!t) return;
+    setActiveTabId(t.id);
+    setActiveConnId(t.connId);
+  }
+
+  /** Every tab of one connection (right-click on its group). */
+  function closeGroup(connId: string) {
+    const own = tabs.filter((t) => t.connId === connId);
+    const unsaved = own.filter((t) => dirty[t.id]).length;
+    setConfirm({
+      title: `Close ${own.length === 1 ? 'the tab' : `${own.length} tabs`} of “${connById(connId)?.name ?? ''}”?`,
+      text: 'Their SQL is not kept, unless you saved it (☆ Save, or a .sql file). Queries you ran stay in History.' +
+        (unsaved ? `\n\n⚠ ${unsaved} .sql file${unsaved === 1 ? ' has' : 's have'} unsaved changes.` : ''),
+      danger: true,
+      okText: 'Close',
+      onOk: () => {
+        setConfirm(null);
+        for (const t of own) { texts.current.delete(t.id); savedTexts.current.delete(t.id); api.query.closeTab(t.connId, t.id); }
+        const ids = new Set(own.map((t) => t.id));
+        const rest = tabsRef.current.filter((t) => !ids.has(t.id));
+        setTabs(rest);
+        if (activeIdRef.current && ids.has(activeIdRef.current)) { if (rest.length) showTab(rest[rest.length - 1]); else setActiveTabId(null); }
+      },
+    });
+  }
+
+  /** Ctrl+Tab: next tab of this connection. Ctrl+Alt+→ / ←: next connection. */
+  function stepTab(what: 'tab' | 'connection', dir: 1 | -1) {
+    const next = what === 'tab' ? nextTab(tabs, activeTabId, dir) : nextConnectionTab(tabs, activeTabId, dir, lastTabOf.current);
+    if (next && next.id !== activeTabId) showTab(next);
+    else if (next) setStatus(what === 'tab' ? 'This connection has only one tab. Ctrl+Alt+→ goes to the next connection.' : 'Only one connection has open tabs.');
   }
 
   // Global shortcuts (capture phase so they work while Monaco has focus).
-  const shortcuts = useRef<{ newTab(): void; closeTab(): void; open(): void; save(as: boolean): void }>({ newTab: () => {}, closeTab: () => {}, open: () => {}, save: () => {} });
+  const shortcuts = useRef<{ newTab(): void; closeTab(): void; open(): void; save(as: boolean): void; step(what: 'tab' | 'connection', dir: 1 | -1): void }>({ newTab: () => {}, closeTab: () => {}, open: () => {}, save: () => {}, step: () => {} });
   shortcuts.current = {
     newTab: () => openTab(currentConnId ?? null),
     closeTab: () => activeTabId && closeTab(activeTabId),
     open: () => openFile(),
     save: (as: boolean) => saveFile(as),
+    step: stepTab,
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -265,10 +306,17 @@ export function App() {
       if ((e.key === 'F1' && !e.ctrlKey && !e.altKey && !e.shiftKey) || (e.ctrlKey && e.key === '/' && !inEditor)) {
         e.preventDefault(); e.stopPropagation(); setShowShortcuts((v) => !v); return;
       }
+      // Behind an open dialog the tab shortcuts do nothing (Ctrl+S there belongs to the dialog).
+      const dialogOpen = !!document.querySelector('.modal-backdrop');
+      if (e.ctrlKey && !dialogOpen) {
+        const dir = e.key === 'Tab' && !e.altKey ? (e.shiftKey ? -1 : 1) : e.altKey && !e.shiftKey ? (e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0) : 0;
+        if (dir) { e.preventDefault(); e.stopPropagation(); shortcuts.current.step(e.key === 'Tab' ? 'tab' : 'connection', dir); return; }
+      }
       if (!e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 'p' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); setShowPalette((v) => !v); return; }
       if (k === 'p' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); setShowSaved((v) => !v); }
+      if (dialogOpen) return;
       if (k === 'b' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); setSidebarOpen((v) => !v); }
       if (k === 'e' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); shortcuts.current.newTab(); }
       if (k === 'w' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); shortcuts.current.closeTab(); }
@@ -320,6 +368,38 @@ export function App() {
     metaCache.clear(id);
     setSessions((s) => { const n = { ...s }; delete n[id]; return n; });
     setStatus('Disconnected');
+  }
+
+  // ---------- sharing with Claude ----------
+  async function startShare(id: string) {
+    const info = await unwrap(api.mcp.start(id));
+    setShares((s) => ({ ...s, [id]: info }));
+    setStatus(`Sharing ${connById(id)?.name} with Claude (read-only)`);
+  }
+  async function stopShare(id: string) {
+    await unwrap(api.mcp.stop(id));
+    setShares((s) => { const n = { ...s }; delete n[id]; return n; });
+    setStatus(`Stopped sharing ${connById(id)?.name ?? ''} with Claude`);
+  }
+  /** ✦ on a connection: on / off in one click. The first time (Claude not set up for it yet) opens the full dialog. */
+  async function toggleShare(id: string) {
+    const conn = connById(id);
+    if (!conn) return;
+    try {
+      if (shares[id]) { await stopShare(id); return; }
+      if (!sessions[id]) { setStatus(`Connect to ${conn.name} first, then share it`); return; }
+      const [d, c] = await Promise.all([unwrap(api.mcp.desktopStatus(id)).catch(() => null), unwrap(api.mcp.codeStatus(id)).catch(() => null)]);
+      if (!d?.installed && !c?.installed) { setShareFor(id); return; }
+      if (!defaultReadOnlyForName(conn.name) && conn.color !== 'red') { await startShare(id); return; }
+      setConfirm({
+        title: `Share “${conn.name}” with Claude?`,
+        text: '⚠ This looks like a production / DR connection.\n\nThe rows Claude asks for (customer names, loan details, amounts…) are sent to Claude (Anthropic) and leave this PC. ' +
+          'Claude can only read. Check your company’s data policy before sharing real customer data.',
+        danger: true,
+        okText: 'Share',
+        onOk: () => { setConfirm(null); startShare(id).catch((e) => setStatus(errorText(e))); },
+      });
+    } catch (e) { setStatus(errorText(e)); }
   }
 
   function toggleReadOnly(connId: string) {
@@ -401,10 +481,15 @@ export function App() {
     { id: 'compare', group: 'Query', label: 'Compare with another connection…', icon: 'compare', disabled: noTab, run: () => tabCmd('compare') },
     { id: 'results', group: 'View', label: 'Hide / show the results panel', keys: 'Ctrl+R', icon: 'layout', disabled: noTab, run: () => tabCmd('toggleResults') },
     { id: 'share', group: 'Query', label: 'Share this connection with Claude…', icon: 'sparkle', disabled: noTab, run: () => tabCmd('share') },
+    { id: 'claude', group: 'Query', label: 'Claude activity: shared connections and query counts', icon: 'sparkle', run: () => setShowClaude(true) },
     { id: 'saved', group: 'Query', label: 'Saved queries', keys: 'Ctrl+P', icon: 'starFull', run: () => setShowSaved(true) },
     { id: 'history', group: 'Query', label: 'History', icon: 'history', run: () => setShowHistory((v) => !v) },
     { id: 'newtab', group: 'Tabs', label: 'New query tab', keys: 'Ctrl+E', icon: 'add', run: () => openTab(currentConnId ?? null) },
     { id: 'closetab', group: 'Tabs', label: 'Close tab', keys: 'Ctrl+W', icon: 'close', disabled: noTab, run: () => activeTabId && closeTab(activeTabId) },
+    { id: 'nexttab', group: 'Tabs', label: 'Next tab of this connection', keys: 'Ctrl+Tab', disabled: noTab, run: () => stepTab('tab', 1) },
+    { id: 'prevtab', group: 'Tabs', label: 'Previous tab of this connection', keys: 'Ctrl+Shift+Tab', disabled: noTab, run: () => stepTab('tab', -1) },
+    { id: 'nextconn', group: 'Tabs', label: 'Next connection', keys: 'Ctrl+Alt+→', disabled: noTab, run: () => stepTab('connection', 1) },
+    { id: 'prevconn', group: 'Tabs', label: 'Previous connection', keys: 'Ctrl+Alt+←', disabled: noTab, run: () => stepTab('connection', -1) },
     { id: 'rename', group: 'Tabs', label: 'Rename tab', icon: 'edit', disabled: noTab, run: () => { const t = tabs.find((x) => x.id === activeTabId); if (t) setRenaming({ id: t.id, text: t.title }); } },
     { id: 'open', group: 'File', label: 'Open .sql file…', keys: 'Ctrl+O', icon: 'goToFile', run: () => openFile() },
     { id: 'save', group: 'File', label: 'Save to .sql file', keys: 'Ctrl+S', icon: 'save', disabled: noTab, run: () => saveFile(false) },
@@ -430,6 +515,7 @@ export function App() {
     { label: 'Save to .sql file', hint: 'Ctrl+S', icon: 'save', disabled: noTab, onClick: () => saveFile(false) },
     { label: 'Save as…', hint: 'Ctrl+Shift+S', disabled: noTab, onClick: () => saveFile(true) },
     { label: 'SSH profiles', icon: 'server', sep: true, onClick: () => setProfilesDialog({}) },
+    { label: 'Claude activity', icon: 'sparkle', onClick: () => setShowClaude(true) },
     { label: 'Settings', icon: 'gear', onClick: () => setShowSettings(true) },
     { label: 'Keyboard shortcuts', hint: 'F1', icon: 'keyboard', onClick: () => setShowShortcuts(true) },
     { label: 'Command palette', hint: 'Ctrl+Shift+P', icon: 'search', onClick: () => setShowPalette(true) },
@@ -477,6 +563,7 @@ export function App() {
           shared={shares}
           activeConnId={currentConnId ?? null}
           onSelect={selectConnection}
+          onToggleShare={toggleShare}
           onConnect={(id) => connect(id)}
           onDisconnect={disconnect}
           onNew={(folder) => { setNewFolder(folder); setEditing('new'); }}
@@ -498,36 +585,10 @@ export function App() {
         />
         </div>
         <div className="workspace">
-          <div className="tabbar">
-            {tabs.map((t) => {
-              const conn = connById(t.connId);
-              const ro = sessions[t.connId]?.readOnly ?? conn?.readOnly;
-              return (
-                <div key={t.id} className={'tab' + (t.id === activeTabId ? ' active' : '') + (ro ? '' : ' writable')}
-                  style={colorOf(conn) ? { borderTop: `3px solid ${colorOf(conn)}` } : undefined}
-                  onClick={() => { setActiveTabId(t.id); setActiveConnId(t.connId); }}
-                  onAuxClick={(e) => e.button === 1 && closeTab(t.id)}>
-                  <span className={'dot ' + (sessions[t.connId] ? 'on' : 'off')} />
-                  {renaming?.id === t.id ? (
-                    <input className="tab-rename" autoFocus value={renaming.text} onFocus={(e) => e.target.select()}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setRenaming({ ...renaming, text: e.target.value })}
-                      onBlur={() => finishRename(true)}
-                      onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') finishRename(true); if (e.key === 'Escape') finishRename(false); }} />
-                  ) : (
-                    <span className="tab-label" title={`${conn?.name ?? ''}${t.filePath ? ' · ' + t.filePath : ''} · ${t.title}
-Double-click to rename`}
-                      onDoubleClick={(e) => { e.stopPropagation(); setRenaming({ id: t.id, text: t.title }); }}>
-                      {/* Always show the connection, so tabs named after a table still say where they run. */}
-                      {conn && !t.title.startsWith(conn.name) && <span className="tab-conn">{conn.name}</span>}
-                      <span className="tab-title">{t.title}{dirty[t.id] ? ' •' : ''}</span>
-                    </span>
-                  )}
-                  <button className="tab-close" onClick={(e) => { e.stopPropagation(); closeTab(t.id); }}>×</button>
-                </div>
-              );
-            })}
-          </div>
+          <TabBar tabs={tabs} activeId={activeTabId} connections={connections} sessions={sessions} dirty={dirty}
+            grouped={settings.tabGroups !== false} renaming={renaming} onRenaming={setRenaming} onFinishRename={finishRename}
+            onSelect={showTab} onClose={closeTab} onCloseGroup={closeGroup} onNewTab={(id) => openTab(id)}
+            onConnect={(id) => connect(id)} onDisconnect={disconnect} onStatus={setStatus} />
           <div className="tab-content">
             {tabs.length === 0 && (
               <div className="empty welcome">
@@ -585,6 +646,8 @@ Double-click to rename`}
             connId={currentConnId ?? null}
             connName={connById(currentConnId ?? null)?.name ?? ''}
             version={historyVersion}
+            aiOnly={historyAi}
+            onAiOnly={setHistoryAi}
             onInsert={insertIntoEditor}
             onClose={() => setShowHistory(false)}
           />
@@ -606,6 +669,10 @@ Double-click to rename`}
             <span className="status-item" title="Rows a SELECT returns at first (Rows ▾ in the toolbar)">Rows {settings.selectLimit ? settings.selectLimit.toLocaleString() : 'all'}</span>
           </>;
         })()}
+        <button className={'status-item status-claude' + (Object.keys(shares).length ? ' on' : '')} onClick={() => setShowClaude(true)}
+          title={(Object.keys(shares).length ? 'Shared with Claude: ' + Object.keys(shares).map((id) => `${connById(id)?.name ?? '?'} (${shares[id].queries} requests)`).join(', ') : 'Nothing is shared with Claude') + '\nClick: switch sharing on / off, and see how much Claude used each connection'}>
+          <Icon name="sparkle" /> {Object.keys(shares).length ? `${Object.keys(shares).length} shared · ${Object.values(shares).reduce((n, s) => n + s.queries, 0)} requests` : 'Not shared'}
+        </button>
         <span className="status-item">{Object.keys(sessions).length} connected</span>
       </div>
 
@@ -644,21 +711,19 @@ Double-click to rename`}
           setSshPrompts((q) => q.slice(1));
         }} />
       )}
+      {showClaude && (
+        <ClaudeUsageDialog connections={connections} sessions={sessions} shares={shares} version={historyVersion}
+          onToggle={toggleShare} onManage={setShareFor}
+          onHistory={(id) => { setShowClaude(false); selectConnection(id); setHistoryAi(true); setShowHistory(true); }}
+          onClose={() => setShowClaude(false)} />
+      )}
       {shareFor && connById(shareFor) && (
         <ShareDialog
           conn={connById(shareFor)!}
           info={shares[shareFor]}
           onClose={() => setShareFor(null)}
-          onStart={async () => {
-            const info = await unwrap(api.mcp.start(shareFor));
-            setShares((s) => ({ ...s, [shareFor]: info }));
-            setStatus(`Sharing ${connById(shareFor)?.name} with Claude (read-only)`);
-          }}
-          onStop={async () => {
-            await unwrap(api.mcp.stop(shareFor));
-            setShares((s) => { const n = { ...s }; delete n[shareFor]; return n; });
-            setStatus('Stopped sharing with Claude');
-          }}
+          onStart={() => startShare(shareFor)}
+          onStop={() => stopShare(shareFor)}
         />
       )}
       {details && (

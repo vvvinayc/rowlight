@@ -3,6 +3,8 @@
 // and inline editing (when the result is editable and the connection is not read-only).
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { cellsToText, keepLineEnds, textToCells } from '../../shared/gridClipboard';
+import { pastedList } from '../../shared/pasteList';
 import { api, errorText, unwrap } from '../api';
 import type { GridEditApi, SqlKind } from './useRowEdits';
 import type { ChangeSet } from '../../shared/types';
@@ -48,6 +50,10 @@ interface Props {
 }
 
 interface Cell { r: number; c: number }
+
+/** The last single value copied from a grid (line breaks normalised on compare), so Ctrl+V puts it in one cell. */
+let lastCellCopied: string | null = null;
+const sameText = (a: string, b: string) => a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n');
 
 const display = (v: unknown) => (v === null || v === undefined ? 'NULL' : String(v));
 
@@ -167,6 +173,9 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
   const [height, setHeight] = useState(400);
   const [viewer, setViewer] = useState<{ col: string; value: string } | null>(null);
   const [editing, setEditing] = useState<{ r: number; c: number; text: string } | null>(null);
+  const [large, setLarge] = useState<{ row: number; c: number; original: string; text: string; caret?: number } | null>(null);
+  /** Several lines pasted on one cell: ask where they go. */
+  const [pasteAsk, setPasteAsk] = useState<{ text: string; lines: number } | null>(null);
   const [generated, setGenerated] = useState<{ title: string; sql: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
@@ -188,6 +197,8 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
     setAnchor(null);
     setFocus(null);
     setEditing(null);
+    setLarge(null);
+    setPasteAsk(null);
     scrollRef.current?.scrollTo(0, 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [columns, resetKey]);
@@ -293,19 +304,18 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
 
   function selectedText(withHeaders: boolean): string {
     if (!sel) return '';
-    const lines: string[] = [];
     const cols = Array.from({ length: sel.c2 - sel.c1 + 1 }, (_, i) => sel.c1 + i);
-    if (withHeaders) lines.push(cols.map((c) => columns[c]).join('\t'));
-    for (let r = sel.r1; r <= sel.r2; r++) {
-      lines.push(cols.map((c) => { const v = val(view[r], c); return v === null ? '' : String(v).replace(/[\t\r\n]+/g, ' '); }).join('\t'));
-    }
-    return lines.join('\r\n');
+    const out: unknown[][] = withHeaders ? [cols.map((c) => columns[c])] : [];
+    for (let r = sel.r1; r <= sel.r2; r++) out.push(cols.map((c) => val(view[r], c)));
+    return cellsToText(out);
   }
 
   async function copy(withHeaders: boolean) {
     const text = selectedText(withHeaders);
     if (!text) return;
     await api.copyText(text);
+    // Pasting this back knows it is one value, whatever line breaks it has.
+    lastCellCopied = sel && !withHeaders && sel.r1 === sel.r2 && sel.c1 === sel.c2 ? text : null;
     const n = sel ? (sel.r2 - sel.r1 + 1) * (sel.c2 - sel.c1 + 1) : 0;
     onStatus?.(`Copied ${n} cell${n === 1 ? '' : 's'}${withHeaders ? ' with headers' : ''}`);
   }
@@ -339,8 +349,18 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
       return false;
     }
     const v = val(view[vr], c);
-    setEditing({ r: vr, c, text: initial ?? (v === null || v === undefined ? '' : String(v)) });
+    const cur = v === null || v === undefined ? '' : String(v);
+    // A one-line box would drop the line breaks (and Save would write that): use the large editor.
+    if (initial === undefined && /[\r\n]/.test(cur)) { openLarge(vr, c, cur); return true; }
+    setEditing({ r: vr, c, text: initial ?? cur });
     return true;
+  }
+
+  /** The large editor for values with several lines. */
+  function openLarge(vr: number, c: number, text: string, caret?: number) {
+    const v = val(view[vr], c);
+    setEditing(null);
+    setLarge({ row: view[vr], c, original: v === null || v === undefined ? '' : String(v), text, caret });
   }
 
   function commitEdit(move?: [number, number]) {
@@ -372,6 +392,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
    * Ctrl+V on selected cells (like Excel), without opening a cell first. One value: into every selected cell.
    * A block (tabs / lines, e.g. from Excel or this grid): from the top-left selected cell, across and down.
    * Only marks the cells as changed; nothing is written until Save. "NULL" pastes NULL.
+   * Text with several lines stays in one cell when it came from one cell; otherwise it asks.
    */
   async function pasteCells() {
     if (!edit) { onStatus?.('This result cannot be edited, so nothing was pasted (it must come from one table with a primary key).'); return; }
@@ -379,9 +400,18 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
     if (!sel || !view.length) { onStatus?.('Select a cell first, then Ctrl+V'); return; }
     let text: string;
     try { text = await unwrap(api.readText()); } catch { onStatus?.('Could not read the clipboard'); return; }
-    text = text.replace(/\r\n/g, '\n').replace(/\n$/, '');
-    if (!text && text !== '') return;
-    const block = text.split('\n').map((line) => line.split('\t'));
+    const block = textToCells(text);
+    const single = sel.r1 === sel.r2 && sel.c1 === sel.c2;
+    if (lastCellCopied !== null && sameText(text, lastCellCopied)) { applyPaste([[text]]); return; }
+    // Lines of prose / SQL on one cell: one value, or one per row? A list of plain values (ids) goes down the rows.
+    // Tab-indented text is not a table either: a copied block has the same number of cells in every row.
+    const table = block.every((r) => r.length === block[0].length) && (block[0].length > 1 || !!pastedList(text));
+    if (single && block.length > 1 && !table) { setPasteAsk({ text, lines: block.length }); return; }
+    applyPaste(block);
+  }
+
+  function applyPaste(block: string[][]) {
+    if (!edit || !sel) return;
     const value = (s: string) => (s === 'NULL' ? null : s);
     let done = 0, skipped = 0;
     if (block.length === 1 && block[0].length === 1) {
@@ -656,9 +686,22 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
                           <input autoFocus value={editing.text}
                             onChange={(e) => setEditing({ ...editing, text: e.target.value })}
                             onBlur={() => commitEdit()}
+                            onPaste={(e) => {
+                              // This box has one line: text with line breaks goes to the large editor, unchanged.
+                              const pasted = e.clipboardData.getData('text/plain').replace(/\r?\n$/, '');
+                              if (!/[\r\n]/.test(pasted)) return;
+                              e.preventDefault();
+                              const el = e.currentTarget;
+                              const a = el.selectionStart ?? el.value.length, b = el.selectionEnd ?? a;
+                              openLarge(r, c, el.value.slice(0, a) + pasted + el.value.slice(b), a + pasted.length);
+                            }}
                             onKeyDown={(e) => {
                               e.stopPropagation();
-                              if (e.key === 'Enter') { e.preventDefault(); commitEdit([1, 0]); }
+                              if (e.key === 'Enter' && (e.altKey || e.shiftKey)) { // a new line, like Alt+Enter in Excel
+                                e.preventDefault();
+                                const at = e.currentTarget.selectionStart ?? editing.text.length;
+                                openLarge(r, c, editing.text.slice(0, at) + '\n' + editing.text.slice(at), at + 1);
+                              } else if (e.key === 'Enter') { e.preventDefault(); commitEdit([1, 0]); }
                               else if (e.key === 'Tab') { e.preventDefault(); commitEdit([0, e.shiftKey ? -1 : 1]); }
                               else if (e.key === 'Escape') { e.preventDefault(); setEditing(null); scrollRef.current?.focus(); }
                             }} />
@@ -720,7 +763,8 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
               {item(<>Filter: <b>{col}</b> {isNull ? 'is NULL' : '='} <code>{isNull ? '' : short}</code></>, () => add(false), 'Show only rows with this value')}
               {item(<>Exclude: <b>{col}</b> {isNull ? 'is not NULL' : '≠'} <code>{isNull ? '' : short}</code></>, () => add(true), 'Hide rows with this value')}
               <div className="ctx-sep" />
-              {item('Copy value', async () => { setMenu(null); await api.copyText(isNull ? '' : shown); onStatus?.('Value copied'); })}
+              {item('Copy value', async () => { setMenu(null); await api.copyText(isNull ? '' : shown); lastCellCopied = isNull ? null : shown; onStatus?.('Value copied'); })}
+              {canEditCell(menu.r, menu.c) && item('Edit in a larger box…', () => { const m = menu; setMenu(null); openLarge(m.r, m.c, isNull ? '' : shown); }, 'For long text and text with several lines (e.g. a stored query)')}
               {item(<>Copy as condition <code>{cond.length > 34 ? cond.slice(0, 34) + '…' : cond}</code></>, async () => { setMenu(null); await api.copyText(cond); onStatus?.('Copied: ' + cond); }, 'For a WHERE clause')}
               {sel && (sel.r1 !== sel.r2 || sel.c1 !== sel.c2) && item('Copy selected cells (Ctrl+C)', () => { setMenu(null); copy(false); })}
               {valueFilters.length > 0 && <><div className="ctx-sep" />{item('Remove value filters', () => { setValueFilters([]); setMenu(null); })}</>}
@@ -760,7 +804,68 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
           </div>
         </div>
       )}
+      {large && (
+        <LargeEditor col={columns[large.c]} text={large.text} caret={large.caret}
+          onCancel={() => { setLarge(null); scrollRef.current?.focus(); }}
+          onOk={(text) => {
+            const next = keepLineEnds(large.original, text);
+            if (next !== large.original) edit?.setCell(large.row, large.c, next);
+            setLarge(null);
+            scrollRef.current?.focus();
+          }} />
+      )}
+      {pasteAsk && (
+        <div className="modal-backdrop" onMouseDown={() => setPasteAsk(null)}>
+          <div className="modal paste-ask" onMouseDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') { setPasteAsk(null); scrollRef.current?.focus(); } }}>
+            <h3>Paste {pasteAsk.lines} lines</h3>
+            <p>Is this one value with several lines, or one value per row?</p>
+            <div className="modal-actions">
+              <span className="spacer" />
+              <button onClick={() => { setPasteAsk(null); scrollRef.current?.focus(); }}>Cancel</button>
+              <button onClick={() => { applyPaste(textToCells(pasteAsk.text)); setPasteAsk(null); scrollRef.current?.focus(); }}
+                title="Line 1 in the selected row, line 2 in the row below, and so on">One line per row</button>
+              <button autoFocus className="primary" onClick={() => { applyPaste([[pasteAsk.text.replace(/\r?\n$/, '')]]); setPasteAsk(null); scrollRef.current?.focus(); }}
+                title="The whole text goes into the selected cell, line breaks kept">All in this cell</button>
+            </div>
+          </div>
+        </div>
+      )}
       {viewer && <ValueViewer col={viewer.col} value={viewer.value} onClose={() => setViewer(null)} onStatus={onStatus} />}
+    </div>
+  );
+}
+
+/** Editor for values with several lines: what you see is what is saved, line breaks included. */
+function LargeEditor({ col, text, caret, onOk, onCancel }: { col: string; text: string; caret?: number; onOk(text: string): void; onCancel(): void }) {
+  const [value, setValue] = useState(text);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    const at = caret === undefined ? 0 : text.slice(0, caret).replace(/\r\n/g, '\n').length;
+    el.setSelectionRange(at, at);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const lines = value.split('\n').length;
+  return (
+    <div className="modal-backdrop">
+      <div className="modal wide large-editor"
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
+          if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); onOk(value); }
+        }}>
+        <h3>✎ {col}</h3>
+        <textarea ref={ref} className="value-viewer" wrap="off" spellCheck={false} value={value} onChange={(e) => setValue(e.target.value)} />
+        <div className="modal-actions">
+          <span className="muted small">{lines} line{lines === 1 ? '' : 's'} · Ctrl+Enter: OK · Esc: cancel. Nothing is written until you click Save.</span>
+          <span className="spacer" />
+          <button onClick={onCancel}>Cancel</button>
+          <button className="primary" onClick={() => onOk(value)}>OK</button>
+        </div>
+      </div>
     </div>
   );
 }

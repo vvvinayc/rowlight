@@ -1,4 +1,5 @@
 import { getPrivate, setPrivate } from './privateStore';
+import { merge, type MergeResult, type SavedLike } from '../shared/savedTransfer';
 
 // Saved (favourite) queries, kept on this PC (encrypted). Shared by all connections; each remembers where it was saved.
 
@@ -36,6 +37,15 @@ export function saveQuery(name: string, sql: string, connName?: string): SavedQu
   const q: SavedQuery = { id: 'q' + now.toString(36) + Math.random().toString(36).slice(2, 6), name, sql, connName, created: now, used: now, uses: 0 };
   write([...list, q]);
   return q;
+}
+
+const newId = () => 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+/** Adds the queries of an imported file. */
+export function importSaved(incoming: Omit<SavedLike, 'id'>[], onClash: 'both' | 'replace'): MergeResult {
+  const r = merge(listSaved(), incoming, onClash, newId);
+  write(r.list);
+  return r;
 }
 
 export function updateSaved(id: string, patch: Partial<SavedQuery>) {

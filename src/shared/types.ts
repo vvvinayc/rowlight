@@ -74,6 +74,8 @@ export interface Settings {
   zoomLevel?: number;
   /** Automatic updates from GitHub Releases. Default "auto". */
   autoUpdate?: UpdateMode;
+  /** Group the query tabs by connection. Default on. */
+  tabGroups?: boolean;
   /** Offline editor helpers; each can be switched off (Settings → Smart features). Missing = on. */
   smart?: Partial<SmartSettings>;
 }
@@ -196,6 +198,17 @@ export interface McpShareInfo {
   command: string;
   startedAt: number;
   queries: number;
+}
+
+/** What Claude did on one connection (counts only; the SQL is in the history). */
+export interface ClaudeUsage {
+  queries: number;
+  /** Table lists and column look-ups. */
+  lookups: number;
+  failed: number;
+  last?: number;
+  /** Queries per local day, YYYY-MM-DD. */
+  days: Record<string, number>;
 }
 
 export interface StatementMessage {

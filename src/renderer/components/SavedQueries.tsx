@@ -1,8 +1,10 @@
 // Saved queries: "☆ Save" in a query tab asks for a name; Ctrl+P (or ★ Saved) finds one by typing a few words.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { deleteSaved, listSaved, markUsed, onSavedChange, saveQuery, searchSaved, suggestName, updateSaved, type SavedQuery } from '../savedQueries';
+import { deleteSaved, importSaved, listSaved, markUsed, onSavedChange, saveQuery, searchSaved, suggestName, updateSaved, type SavedQuery } from '../savedQueries';
 import { formatEditor, monaco } from '../monacoSetup';
+import { api, errorText, unwrap } from '../api';
+import { clashes, fromFile, mergeText, toFile } from '../../shared/savedTransfer';
 import type { ConnectionConfig } from '../../shared/types';
 
 interface SaveProps {
@@ -134,6 +136,25 @@ export function SavedQueriesDialog({ connName, connections, onClose, onOpen, onI
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => { listRef.current?.querySelector('.saved-item.picked')?.scrollIntoView({ block: 'nearest' }); }, [pick]);
   const cur = list[Math.min(pick, list.length - 1)];
+  // ---- export / import ----
+  const [note, setNote] = useState<{ text: string; err?: boolean } | null>(null);
+  const [clash, setClash] = useState<{ queries: ReturnType<typeof fromFile>; names: string[] } | null>(null);
+  const doExport = async () => {
+    try {
+      const file = await unwrap(api.exportSaved(toFile(list)));
+      if (file) setNote({ text: `Exported ${list.length} quer${list.length === 1 ? 'y' : 'ies'} to ${file}. The file is plain text (not encrypted).` });
+    } catch (e) { setNote({ text: 'Export failed: ' + errorText(e), err: true }); }
+  };
+  const addAll = (queries: ReturnType<typeof fromFile>, mode: 'both' | 'replace') => { setClash(null); setNote({ text: mergeText(importSaved(queries, mode)) + '.' }); };
+  const doImport = async () => {
+    try {
+      const text = await unwrap(api.importSaved());
+      if (text === null) return;
+      const queries = fromFile(text);
+      const names = clashes(listSaved(), queries);
+      if (names.length) { setNote(null); setClash({ queries, names }); } else addAll(queries, 'both');
+    } catch (e) { setNote({ text: 'Import failed: ' + errorText(e), err: true }); }
+  };
   const open = (item: SavedQuery | undefined, run: boolean) => { if (!item) return; markUsed(item.id); onOpen(item, run); onClose(); };
 
   return (
@@ -144,11 +165,21 @@ export function SavedQueriesDialog({ connName, connections, onClose, onOpen, onI
           if (e.key === 'Escape') { e.stopPropagation(); onClose(); }
           else if (e.key === 'ArrowDown') { e.preventDefault(); setPick((p) => Math.min(list.length - 1, p + 1)); }
           else if (e.key === 'ArrowUp') { e.preventDefault(); setPick((p) => Math.max(0, p - 1)); }
-          else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); open(cur, e.ctrlKey); }
+          else if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'BUTTON') { e.preventDefault(); e.stopPropagation(); open(cur, e.ctrlKey); }
         }}>
         <h3>★ Saved queries</h3>
         <input autoFocus className="shortcuts-search" value={q} onChange={(e) => setQ(e.target.value)}
           placeholder="Type a few words of the name, the SQL, the connection or its folder…" />
+        {clash && (
+          <div className="saved-note clash">
+            <span title={clash.names.join('\n')}>{clash.names.length === 1 ? <><b>{clash.names[0]}</b> already exists with different SQL.</> : <><b>{clash.names.length} queries</b> already exist with different SQL ({clash.names.slice(0, 3).join(', ')}{clash.names.length > 3 ? '…' : ''}).</>}</span>
+            <span className="spacer" />
+            <button className="primary" onClick={() => addAll(clash.queries, 'both')} title="The imported ones get “(2)” after their name">Keep both</button>
+            <button onClick={() => addAll(clash.queries, 'replace')} title="Your SQL is replaced by the imported SQL">Replace mine</button>
+            <button onClick={() => setClash(null)}>Cancel</button>
+          </div>
+        )}
+        {note && <div className={'saved-note' + (note.err ? ' err' : '')}><span>{note.text}</span><span className="spacer" /><button className="link" onClick={() => setNote(null)}>×</button></div>}
         <div className="saved-list" ref={listRef}>
           {list.length === 0 && (
             <div className="muted pad">{q ? `No saved query matches “${q}”.` : 'No saved queries yet. In a query tab, put the cursor in a query and click ☆ Save.'}</div>
@@ -182,6 +213,8 @@ export function SavedQueriesDialog({ connName, connections, onClose, onOpen, onI
         <div className="modal-actions">
           <span className="muted small">↑↓ pick · Enter: open in a new {connName ?? ''} tab · Ctrl+Enter: open and run · double-click: open</span>
           <span className="spacer" />
+          <button onClick={doImport} title="Add the queries of an exported file to yours">Import…</button>
+          <button onClick={doExport} disabled={!list.length} title={`Save the ${q ? 'queries shown' : 'saved queries'} to a file, for a colleague or another PC. Plain text, not encrypted.`}>Export {q ? `${list.length} shown` : 'all'}…</button>
           <button onClick={onClose}>Close</button>
         </div>
         {editing && <EditSavedDialog item={editing}

@@ -54,6 +54,7 @@ const api = {
     start: (id: string) => call('mcp:start', id),
     stop: (id: string) => call('mcp:stop', id),
     list: () => call('mcp:list'),
+    usage: () => call('mcp:usage'),
     desktopStatus: (id: string) => call('mcp:desktopStatus', id),
     addDesktop: (id: string) => call('mcp:addDesktop', id),
     removeDesktop: (id: string) => call('mcp:removeDesktop', id),
@@ -85,6 +86,8 @@ const api = {
     install: () => call('update:install'),
     openReleases: () => call('update:openReleases'),
   },
+  exportSaved: (text: string) => call('saved:export', text),
+  importSaved: () => call('saved:import'),
   openFile: () => call('file:open'),
   saveFile: (filePath: string | null, content: string, suggestedName: string) => call('file:save', filePath, content, suggestedName),
   exportResult: (format: 'csv' | 'xlsx', columns: string[], rows: unknown[][], name: string) =>
