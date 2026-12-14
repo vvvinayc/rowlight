@@ -3,6 +3,7 @@
 
 import React from 'react';
 import { api } from '../api';
+import { CopyButton } from './CopyButton';
 
 interface Props { children: React.ReactNode; label: string; onReset?: () => void }
 interface State { error: Error | null }
@@ -28,7 +29,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
         <pre>{error.message}</pre>
         <div className="modal-actions">
           <button onClick={() => { this.setState({ error: null }); this.props.onReset?.(); }}>Try again</button>
-          <button onClick={() => api.copyText(text + '\n' + (error.stack ?? ''))}>Copy error</button>
+          <CopyButton copy={text + '\n' + (error.stack ?? '')}>Copy error</CopyButton>
           <span className="muted small">Details were saved to the log file. Your query text is safe.</span>
         </div>
       </div>

@@ -80,7 +80,8 @@ interface Api {
   /** Encrypted (DPAPI) key/value store for tab text, saved queries and parameter values. */
   private: { load(): P<{ data: Record<string, string>; encrypted: boolean }>; set(key: string, value: string | null): P<void> };
   settings: { get(): P<Settings>; save(s: Settings): P<Settings> };
-  copyText(text: string): P<void>;
+  /** html: the same content as a table, for programs that take it (Excel, Teams). Use clipboard.ts, not this. */
+  copyText(text: string, html?: string): P<void>;
   readText(): P<string>;
   logError?(text: string): P<void>;
   zoom(what: 'in' | 'out' | 'reset'): P<void>;

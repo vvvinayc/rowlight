@@ -115,7 +115,7 @@ features of a desktop SQL client, plus guard rails so a stray `DELETE` never rea
 - Fast **virtual-scrolling grid** that stays smooth with 100k+ rows.
 - **Load more:** a result cut by the auto-LIMIT loads the next page when you scroll to the bottom (or click *Load next N rows*).
 - Full **keyboard navigation**: arrows, Home / End, Ctrl+Home / Ctrl+End, PageUp / PageDown; the selected cell always stays visible.
-- Sort, per-column filters and a quick filter; select cells; Ctrl+C / Ctrl+Shift+C (with headers).
+- Sort, per-column filters and a quick filter; select cells; Ctrl+C / Ctrl+Shift+C (with headers), pasted as a **table with borders** in Excel and Teams.
 - **Tabs or stacked** results: several result sets shown one below the other, like SSMS.
 - **Export to CSV and Excel** (`.xlsx`, numbers stored as numbers).
 

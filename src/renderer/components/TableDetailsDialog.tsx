@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import type { TableDetails } from '../../shared/types';
 import { api, errorText, unwrap } from '../api';
+import { CopyButton } from './CopyButton';
 
 interface Props {
   connId: string;
@@ -18,7 +19,6 @@ export function TableDetailsDialog({ connId, database, table, onOpenSql, onClose
   const [d, setD] = useState<TableDetails | null>(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState<Tab>('columns');
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     unwrap(api.meta.tableDetails(connId, database, table)).then(setD).catch((e) => setError(errorText(e)));
@@ -100,7 +100,7 @@ export function TableDetailsDialog({ connId, database, table, onOpenSql, onClose
         <div className="modal-actions">
           {d && tab === 'ddl' && (
             <>
-              <button onClick={async () => { await api.copyText(d.ddl); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? 'Copied ✓' : 'Copy'}</button>
+              <CopyButton copy={d.ddl} />
               <button onClick={() => { onOpenSql(d.ddl, `${table} (DDL)`); onClose(); }}>Open in editor</button>
             </>
           )}

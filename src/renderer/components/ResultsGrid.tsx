@@ -6,6 +6,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { cellsToText, keepLineEnds, textToCells } from '../../shared/gridClipboard';
 import { pastedList } from '../../shared/pasteList';
 import { api, errorText, unwrap } from '../api';
+import { copyCells, copyText } from '../clipboard';
+import { CopyButton } from './CopyButton';
 import type { GridEditApi, SqlKind } from './useRowEdits';
 import type { ChangeSet } from '../../shared/types';
 import { jsonError, jsonTopLevel, looksLikeJson, prettyJson } from '../../shared/jsonFormat';
@@ -302,22 +304,24 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
     window.addEventListener('mouseup', up);
   }
 
-  function selectedText(withHeaders: boolean): string {
-    if (!sel) return '';
+  function selectedCells(withHeaders: boolean): unknown[][] {
+    if (!sel) return [];
     const cols = Array.from({ length: sel.c2 - sel.c1 + 1 }, (_, i) => sel.c1 + i);
     const out: unknown[][] = withHeaders ? [cols.map((c) => columns[c])] : [];
     for (let r = sel.r1; r <= sel.r2; r++) out.push(cols.map((c) => val(view[r], c)));
-    return cellsToText(out);
+    return out;
   }
 
   async function copy(withHeaders: boolean) {
-    const text = selectedText(withHeaders);
+    const cells = selectedCells(withHeaders);
+    const text = cellsToText(cells);
     if (!text) return;
-    await api.copyText(text);
+    let table: boolean;
+    try { table = await copyCells(text, cells, withHeaders); } catch (e) { onStatus?.('Not copied: ' + errorText(e)); return; }
     // Pasting this back knows it is one value, whatever line breaks it has.
     lastCellCopied = sel && !withHeaders && sel.r1 === sel.r2 && sel.c1 === sel.c2 ? text : null;
     const n = sel ? (sel.r2 - sel.r1 + 1) * (sel.c2 - sel.c1 + 1) : 0;
-    onStatus?.(`Copied ${n} cell${n === 1 ? '' : 's'}${withHeaders ? ' with headers' : ''}`);
+    onStatus?.(`Copied ${n} cell${n === 1 ? '' : 's'}${withHeaders ? ' with headers' : ''}${table ? '' : ' (without borders: too many cells)'}`);
   }
 
   /** Scrolls so the cell (view row r, column c) is fully visible: up/down AND left/right. */
@@ -544,7 +548,11 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sel?.r1, sel?.r2, sel?.c1, sel?.c2, view, getCell, edit]);
   const fmtNum = (n: number, dec: number) => n.toLocaleString(undefined, { minimumFractionDigits: Math.min(dec, 6), maximumFractionDigits: Math.max(Math.min(dec, 6), 0) });
-  const copyValue = async (label: string, text: string) => { await api.copyText(text); onStatus?.(`${label} copied: ${text}`); };
+  /** Copy from a menu item (no button that could show a tick): the status bar says whether it worked. */
+  const menuCopy = async (text: string, done: string) => {
+    setMenu(null);
+    try { await copyText(text); onStatus?.(done); return true; } catch (e) { onStatus?.('Not copied: ' + errorText(e)); return false; }
+  };
 
   return (
     <div className={'grid-wrap' + (pivotOpen ? ' pivoting' : '')}>
@@ -763,9 +771,9 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
               {item(<>Filter: <b>{col}</b> {isNull ? 'is NULL' : '='} <code>{isNull ? '' : short}</code></>, () => add(false), 'Show only rows with this value')}
               {item(<>Exclude: <b>{col}</b> {isNull ? 'is not NULL' : '≠'} <code>{isNull ? '' : short}</code></>, () => add(true), 'Hide rows with this value')}
               <div className="ctx-sep" />
-              {item('Copy value', async () => { setMenu(null); await api.copyText(isNull ? '' : shown); lastCellCopied = isNull ? null : shown; onStatus?.('Value copied'); })}
+              {item('Copy value', async () => { if (await menuCopy(isNull ? '' : shown, 'Value copied')) lastCellCopied = isNull ? null : shown; })}
               {canEditCell(menu.r, menu.c) && item('Edit in a larger box…', () => { const m = menu; setMenu(null); openLarge(m.r, m.c, isNull ? '' : shown); }, 'For long text and text with several lines (e.g. a stored query)')}
-              {item(<>Copy as condition <code>{cond.length > 34 ? cond.slice(0, 34) + '…' : cond}</code></>, async () => { setMenu(null); await api.copyText(cond); onStatus?.('Copied: ' + cond); }, 'For a WHERE clause')}
+              {item(<>Copy as condition <code>{cond.length > 34 ? cond.slice(0, 34) + '…' : cond}</code></>, () => { menuCopy(cond, 'Copied: ' + cond); }, 'For a WHERE clause')}
               {sel && (sel.r1 !== sel.r2 || sel.c1 !== sel.c2) && item('Copy selected cells (Ctrl+C)', () => { setMenu(null); copy(false); })}
               {valueFilters.length > 0 && <><div className="ctx-sep" />{item('Remove value filters', () => { setValueFilters([]); setMenu(null); })}</>}
             </div>
@@ -782,7 +790,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
               {totals.nums !== totals.cells && <span>Numbers <b>{totals.nums.toLocaleString()}</b></span>}
               {items.map(([label, n, dec]) => {
                 const plain = n.toFixed(Math.min(dec, 6));
-                return <span key={label} className="clickable" onClick={() => copyValue(label, plain)}>{label} <b>{fmtNum(n, dec)}</b></span>;
+                return <CopyButton key={label} className="total" copy={plain} title={`Copy ${plain}`}>{label} <b>{fmtNum(n, dec)}</b></CopyButton>;
               })}
             </>;
           })()}
@@ -797,7 +805,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
             <div className="modal-actions">
               <span className="muted small">Nothing was run. Review before using it.</span>
               <span className="spacer" />
-              <button onClick={async () => { await api.copyText(generated.sql); onStatus?.('SQL copied'); }}>Copy</button>
+              <CopyButton copy={generated.sql} />
               {onOpenSql && <button onClick={() => { onOpenSql(generated.sql); setGenerated(null); }}>Open in new tab</button>}
               <button className="primary" onClick={() => setGenerated(null)}>Close</button>
             </div>
@@ -831,7 +839,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
           </div>
         </div>
       )}
-      {viewer && <ValueViewer col={viewer.col} value={viewer.value} onClose={() => setViewer(null)} onStatus={onStatus} />}
+      {viewer && <ValueViewer col={viewer.col} value={viewer.value} onClose={() => setViewer(null)} />}
     </div>
   );
 }
@@ -871,7 +879,7 @@ function LargeEditor({ col, text, caret, onOk, onCancel }: { col: string; text: 
 }
 
 /** Full cell value. JSON is shown formatted (values kept exactly as stored), with a switch back to the raw text. */
-function ValueViewer({ col, value, onClose, onStatus }: { col: string; value: string; onClose(): void; onStatus?: (m: string) => void }) {
+function ValueViewer({ col, value, onClose }: { col: string; value: string; onClose(): void }) {
   const isJson = useMemo(() => looksLikeJson(value), [value]);
   const [pretty, setPretty] = useState(true);
   const err = useMemo(() => (isJson ? jsonError(value.trim()) : null), [isJson, value]);
@@ -891,7 +899,7 @@ function ValueViewer({ col, value, onClose, onStatus }: { col: string; value: st
             </span>
           )}
           <span className="spacer" />
-          <button onClick={async () => { await api.copyText(shown); onStatus?.(isJson && pretty ? 'Formatted JSON copied' : 'Value copied'); }}>Copy</button>
+          <CopyButton copy={shown} />
           <button className="primary" onClick={onClose}>Close</button>
         </div>
       </div>

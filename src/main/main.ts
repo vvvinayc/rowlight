@@ -1,6 +1,6 @@
 // Electron main process: window, app:// protocol and IPC handlers.
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, net, protocol } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -260,7 +260,22 @@ function registerIpc() {
     if (fs.statSync(r.filePaths[0]).size > 20 * 1024 * 1024) throw new Error('The file is larger than 20 MB.');
     return fs.readFileSync(r.filePaths[0], 'utf8').replace(/^\uFEFF/, '');
   });
-  handle('clipboard:write', (text: string) => clipboard.writeText(String(text)));
+  // html: the same cells as a table (Excel, Teams…); the text stays for editors. Read back, to be sure it
+  // really is there (another program can hold the clipboard).
+  handle('clipboard:write', async (value: string, html?: string) => {
+    const text = String(value);
+    const norm = (s: string) => s.split('\0')[0].replace(/\r\n/g, '\n').replace(/\p{Surrogate}/gu, '\uFFFD');
+    const want = norm(text);
+    for (let i = 0; i < 4; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 60));
+      try {
+        if (html) await clipboard.write([new ClipboardItem({ 'text/plain': text, 'text/html': String(html) })]);
+        else await clipboard.writeText(text);
+        if (norm(await clipboard.readText()) === want) return;
+      } catch { /* busy: try again */ }
+    }
+    throw new Error('The clipboard is in use by another program. Try again.');
+  });
   handle('clipboard:read', () => clipboard.readText());
 
   handle('history:get', (id: string) => store.getHistory(id));

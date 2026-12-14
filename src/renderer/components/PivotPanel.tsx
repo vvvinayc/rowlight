@@ -7,7 +7,8 @@ import {
   applyPivotFilters, distinctValues, numericColumns, pivot, pivotSql, valueLabel,
   type Agg, type PivotFilter, type PivotSpec, type PivotValue,
 } from '../../shared/pivot';
-import { api } from '../api';
+import { copyText } from '../clipboard';
+import { CopyButton } from './CopyButton';
 import { ResultsGrid } from './ResultsGrid';
 
 export interface PivotState { spec: PivotSpec | null; filters: PivotFilter[] }
@@ -77,11 +78,8 @@ export function PivotPanel({ columns, data, state, onState, onDrill, limited, lo
   const fieldFor = (agg: Agg, current: number) => (agg === 'count' ? current : numeric.includes(current) ? current : numeric[0] ?? current);
   const [openFilter, setOpenFilter] = useState<number | null>(null);
 
-  async function openSql() {
-    if (!sql) return;
-    const text = pivotSql(sql, columns, spec, spec.cols.length ? result.colValues : [], dialect ?? 'mysql');
-    if (onOpenSql) onOpenSql(text); else { await api.copyText(text); onStatus?.('Pivot SQL copied'); }
-  }
+  const asSql = () => pivotSql(sql!, columns, spec, spec.cols.length ? result.colValues : [], dialect ?? 'mysql');
+  const sqlTitle = 'The same pivot as a GROUP BY query, to run on the whole table';
 
   /** Double-click on a pivot cell: the rows behind it (its row-field and column-field values, plus the filters). */
   function drill(row: number, col: number): boolean {
@@ -117,7 +115,9 @@ export function PivotPanel({ columns, data, state, onState, onDrill, limited, lo
           ), 'f' + i))}
           {addSelect('+ add filter', (c) => { setFilters([...filters, { field: c, values: [] }]); setOpenFilter(filters.length); }, undefined, new Set(filters.map((f) => f.field)))}
           <span className="spacer" />
-          {sql && <button title="The same pivot as a GROUP BY query, to run on the whole table" onClick={openSql}>{onOpenSql ? 'Open as SQL' : 'Copy as SQL'}</button>}
+          {sql && (onOpenSql
+            ? <button title={sqlTitle} onClick={() => onOpenSql(asSql())}>Open as SQL</button>
+            : <CopyButton title={sqlTitle} copy={() => copyText(asSql())}>Copy as SQL</CopyButton>)}
           <button onClick={onClose} title="Back to the rows (the pivot setup is kept)">✕ Rows view</button>
         </div>
         <div className="pivot-line">

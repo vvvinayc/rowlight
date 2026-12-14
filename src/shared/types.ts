@@ -76,6 +76,8 @@ export interface Settings {
   autoUpdate?: UpdateMode;
   /** Group the query tabs by connection. Default on. */
   tabGroups?: boolean;
+  /** Copied cells paste as a table with borders (Excel, Teams). Default on. */
+  copyTable?: boolean;
   /** Offline editor helpers; each can be switched off (Settings → Smart features). Missing = on. */
   smart?: Partial<SmartSettings>;
 }

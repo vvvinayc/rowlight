@@ -8,6 +8,7 @@ import { api, ApiError, errorText, unwrap } from './api';
 import { metaCache } from './metaCache';
 import { Sidebar } from './components/Sidebar';
 import { TabBar } from './components/TabBar';
+import { copyText, setCopySettings } from './clipboard';
 import { ClaudeUsageDialog } from './components/ClaudeUsageDialog';
 import { nextConnectionTab, nextTab, tabAfterClose } from '../shared/tabGroups';
 import { ConnectionDialog } from './components/ConnectionDialog';
@@ -58,7 +59,7 @@ export function App() {
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [editing, setEditing] = useState<ConnectionConfig | 'new' | null>(null);
   const [newFolder, setNewFolder] = useState<string | undefined>(undefined);
-  const [pwPrompt, setPwPrompt] = useState<{ conn: ConnectionConfig; needs: PromptNeeds; quiet?: boolean } | null>(null);
+  const [pwPrompt, setPwPrompt] = useState<{ conn: ConnectionConfig; needs: PromptNeeds; quiet?: boolean; then?: () => void } | null>(null);
   const [profiles, setProfiles] = useState<SshProfile[]>([]);
   const [profilesDialog, setProfilesDialog] = useState<{ selectId?: string } | null>(null);
   const reloadProfiles = useCallback(async () => { setProfiles(await unwrap(api.ssh.profiles())); }, []);
@@ -113,7 +114,7 @@ export function App() {
   useEffect(() => {
     reloadConnections().catch((e) => setStatus(errorText(e)));
     reloadProfiles().catch(() => {});
-    unwrap(api.settings.get()).then((s) => { setSmartSettings(s); setSettings(s); }).catch(() => {});
+    unwrap(api.settings.get()).then((s) => { setSmartSettings(s); setCopySettings(s); setSettings(s); }).catch(() => {});
     const offPrompt = api.on('ssh:prompt', (req: SshPromptRequest) => setSshPrompts((q) => [...q, req]));
     const reloadShares = () => unwrap(api.mcp.list())
       .then((list) => setShares(Object.fromEntries(list.map((i) => [i.connectionId, i]))))
@@ -328,10 +329,12 @@ export function App() {
   }, []);
 
   // ---------- connect / disconnect ----------
-  /** quiet: connect in the background (for ⇄ Compare): no new tab, the current tab stays in front. */
-  async function connect(id: string, secrets?: Secrets, quiet = false) {
+  const connectingNow = useRef(new Set<string>());
+  /** quiet: connect in the background (for ⇄ Compare): no new tab, the current tab stays in front.
+   *  then: runs once connected (also when a password had to be asked first). */
+  async function connect(id: string, secrets?: Secrets, quiet = false, then?: () => void) {
     const conn = connById(id);
-    if (!conn) return;
+    if (!conn || connectingNow.current.has(id)) return;
     if (!secrets) {
       // Ask only for what is not saved: the DB password (connection setting) and/or the SSH secret
       // (the SSH profile's setting when the connection uses a profile).
@@ -341,8 +344,9 @@ export function App() {
         db: conn.askPassword,
         ssh: sshAsk ? { auth: profile?.auth ?? conn.ssh.auth, user: profile?.user ?? conn.ssh.user, host: profile?.host ?? conn.ssh.host, profileName: profile?.name } : null,
       };
-      if (needs.db || needs.ssh) { setPwPrompt({ conn, needs, quiet }); return; }
+      if (needs.db || needs.ssh) { setPwPrompt({ conn, needs, quiet, then }); return; }
     }
+    connectingNow.current.add(id);
     setConnecting((c) => ({ ...c, [id]: true }));
     setStatus(`Connecting to ${conn.name}…`);
     try {
@@ -352,12 +356,14 @@ export function App() {
       setStatus(`Connected to ${conn.name}${info.readOnly ? ' (read-only)' : ''}`);
       await reloadConnections(); // host key fingerprint may have been stored
       if (!quiet && !tabs.some((t) => t.connId === id)) openTab(id);
+      then?.();
     } catch (e) {
       const kind = e instanceof ApiError ? e.error.kind : 'unknown';
       const detail = e instanceof ApiError && e.error.detail && e.error.detail !== e.error.message ? `\n\nDetails: ${e.error.detail}` : '';
       setAlert({ title: ERROR_TITLES[kind] ?? 'Connection failed', text: errorText(e) + detail });
       setStatus('Connection failed');
     } finally {
+      connectingNow.current.delete(id);
       setConnecting((c) => ({ ...c, [id]: false }));
     }
   }
@@ -381,23 +387,24 @@ export function App() {
     setShares((s) => { const n = { ...s }; delete n[id]; return n; });
     setStatus(`Stopped sharing ${connById(id)?.name ?? ''} with Claude`);
   }
-  /** ✦ on a connection: on / off in one click. The first time (Claude not set up for it yet) opens the full dialog. */
+  /** ✦ on a connection: on / off in one click. On connects first, in the background. Off keeps the connection open. The first time (Claude not set up for it yet) opens the full dialog. */
   async function toggleShare(id: string) {
     const conn = connById(id);
     if (!conn) return;
     try {
       if (shares[id]) { await stopShare(id); return; }
-      if (!sessions[id]) { setStatus(`Connect to ${conn.name} first, then share it`); return; }
       const [d, c] = await Promise.all([unwrap(api.mcp.desktopStatus(id)).catch(() => null), unwrap(api.mcp.codeStatus(id)).catch(() => null)]);
-      if (!d?.installed && !c?.installed) { setShareFor(id); return; }
-      if (!defaultReadOnlyForName(conn.name) && conn.color !== 'red') { await startShare(id); return; }
+      const share = () => { startShare(id).catch((e) => setAlert({ title: `Could not share “${conn.name}”`, text: errorText(e) })); };
+      const connected = (next: () => void) => { if (sessions[id]) next(); else connect(id, undefined, true, next); };
+      if (!d?.installed && !c?.installed) { connected(() => setShareFor(id)); return; } // that dialog asks for the PROD OK itself
+      if (!defaultReadOnlyForName(conn.name) && conn.color !== 'red') { connected(share); return; }
       setConfirm({
         title: `Share “${conn.name}” with Claude?`,
         text: '⚠ This looks like a production / DR connection.\n\nThe rows Claude asks for (customer names, loan details, amounts…) are sent to Claude (Anthropic) and leave this PC. ' +
           'Claude can only read. Check your company’s data policy before sharing real customer data.',
         danger: true,
         okText: 'Share',
-        onOk: () => { setConfirm(null); startShare(id).catch((e) => setStatus(errorText(e))); },
+        onOk: () => { setConfirm(null); connected(share); },
       });
     } catch (e) { setStatus(errorText(e)); }
   }
@@ -564,6 +571,7 @@ export function App() {
           activeConnId={currentConnId ?? null}
           onSelect={selectConnection}
           onToggleShare={toggleShare}
+          onCopyName={(name) => { copyText(name).then(() => setStatus(`Copied: ${name}`)).catch((e) => setStatus('Not copied: ' + errorText(e))); }}
           onConnect={(id) => connect(id)}
           onDisconnect={disconnect}
           onNew={(folder) => { setNewFolder(folder); setEditing('new'); }}
@@ -701,21 +709,22 @@ export function App() {
           onChanged={async () => { await reloadProfiles(); await reloadConnections(); }}
           onClose={() => setProfilesDialog(null)} />
       )}
+      {/* before the password prompts and alerts: they must open on top of it */}
+      {showClaude && (
+        <ClaudeUsageDialog connections={connections} sessions={sessions} shares={shares} connecting={connecting} version={historyVersion}
+          onToggle={toggleShare} onManage={setShareFor}
+          onHistory={(id) => { setShowClaude(false); selectConnection(id); setHistoryAi(true); setShowHistory(true); }}
+          onClose={() => setShowClaude(false)} />
+      )}
       {pwPrompt && (
         <PasswordPrompt conn={pwPrompt.conn} needs={pwPrompt.needs} onCancel={() => setPwPrompt(null)}
-          onSubmit={(s) => { const id = pwPrompt.conn.id; const q = !!pwPrompt.quiet; setPwPrompt(null); connect(id, s, q); }} />
+          onSubmit={(s) => { const id = pwPrompt.conn.id; const { quiet, then } = pwPrompt; setPwPrompt(null); connect(id, s, !!quiet, then); }} />
       )}
       {sshPrompts[0] && (
         <SshPromptDialog key={sshPrompts[0].requestId} req={sshPrompts[0]} onAnswer={(a) => {
           api.ssh.answerPrompt(sshPrompts[0].requestId, a);
           setSshPrompts((q) => q.slice(1));
         }} />
-      )}
-      {showClaude && (
-        <ClaudeUsageDialog connections={connections} sessions={sessions} shares={shares} version={historyVersion}
-          onToggle={toggleShare} onManage={setShareFor}
-          onHistory={(id) => { setShowClaude(false); selectConnection(id); setHistoryAi(true); setShowHistory(true); }}
-          onClose={() => setShowClaude(false)} />
       )}
       {shareFor && connById(shareFor) && (
         <ShareDialog
@@ -752,7 +761,7 @@ export function App() {
       )}
       {showSettings && (
         <SettingsDialog settings={settings} theme={theme} onTheme={changeTheme} onCancel={() => setShowSettings(false)}
-          onSave={async (s) => { const saved = await unwrap(api.settings.save(s)); setSmartSettings(saved); invalidateUsage(); setSettings(saved); setShowSettings(false); }} />
+          onSave={async (s) => { const saved = await unwrap(api.settings.save(s)); setSmartSettings(saved); setCopySettings(saved); invalidateUsage(); setSettings(saved); setShowSettings(false); }} />
       )}
       {confirm && <ConfirmDialog {...confirm} onCancel={() => setConfirm(null)} />}
       {alert && <ConfirmDialog title={alert.title} text={alert.text} okText="OK" alertOnly onOk={() => setAlert(null)} onCancel={() => setAlert(null)} />}

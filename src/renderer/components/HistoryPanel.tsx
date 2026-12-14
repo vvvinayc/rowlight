@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import type { HistoryEntry } from '../../shared/types';
 import { api, unwrap } from '../api';
+import { CopyButton } from './CopyButton';
 
 interface Props {
   connId: string | null;
@@ -18,13 +19,6 @@ interface Props {
 export function HistoryPanel({ connId, connName, version, aiOnly, onAiOnly, onInsert, onClose }: Props) {
   const [items, setItems] = useState<HistoryEntry[]>([]);
   const [q, setQ] = useState('');
-  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
-
-  async function copy(sql: string, i: number) {
-    await api.copyText(sql);
-    setCopiedIdx(i);
-    setTimeout(() => setCopiedIdx((x) => (x === i ? null : x)), 1500);
-  }
 
   useEffect(() => {
     if (!connId) { setItems([]); return; }
@@ -53,7 +47,7 @@ export function HistoryPanel({ connId, connName, version, aiOnly, onAiOnly, onIn
               {h.source === 'ai' && <span className="badge">AI</span>}
             </div>
             <span className="history-actions" onDoubleClick={(e) => e.stopPropagation()}>
-              <button onClick={() => copy(h.sql, i)} title="Copy the query to the clipboard">{copiedIdx === i ? 'Copied ✓' : 'Copy'}</button>
+              <CopyButton copy={h.sql} title="Copy the query to the clipboard" />
               <button onClick={() => onInsert(h.sql)} title="Insert at the cursor in the current editor">Insert</button>
             </span>
             <pre>{h.sql.length > 400 ? h.sql.slice(0, 400) + '…' : h.sql}</pre>

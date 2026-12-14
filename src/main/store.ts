@@ -347,6 +347,7 @@ export function getSettings(): Settings {
     zoomLevel: typeof s.zoomLevel === 'number' ? s.zoomLevel : 0,
     autoUpdate: s.autoUpdate === 'notify' || s.autoUpdate === 'off' ? s.autoUpdate : 'auto',
     tabGroups: s.tabGroups !== false,
+    copyTable: s.copyTable !== false,
     smart: cleanSmart(s.smart),
   };
 }
@@ -369,6 +370,7 @@ export function saveSettings(s: Partial<Settings>): Settings {
     zoomLevel: s.zoomLevel === undefined ? cur.zoomLevel : Math.max(-3, Math.min(5, Number(s.zoomLevel) || 0)),
     autoUpdate: s.autoUpdate === 'auto' || s.autoUpdate === 'notify' || s.autoUpdate === 'off' ? s.autoUpdate : cur.autoUpdate,
     tabGroups: s.tabGroups === undefined ? cur.tabGroups : s.tabGroups !== false,
+    copyTable: s.copyTable === undefined ? cur.copyTable : s.copyTable !== false,
     smart: s.smart === undefined ? cur.smart : cleanSmart(s.smart),
   };
   writeJson(settingsFile(), clean);

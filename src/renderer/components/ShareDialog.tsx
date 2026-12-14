@@ -4,6 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import type { ConnectionConfig, McpShareInfo } from '../../shared/types';
 import { api, errorText, unwrap, type CodeStatus, type DesktopStatus } from '../api';
+import { CopyButton } from './CopyButton';
 import { defaultReadOnlyForName } from '../../shared/defaults';
 
 interface Props {
@@ -16,7 +17,6 @@ interface Props {
 
 export function ShareDialog({ conn, info, onStart, onStop, onClose }: Props) {
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState('');
   const [error, setError] = useState('');
   const [desktop, setDesktop] = useState<DesktopStatus | null>(null);
   const [justAdded, setJustAdded] = useState(false);
@@ -36,12 +36,6 @@ export function ShareDialog({ conn, info, onStart, onStop, onClose }: Props) {
     setBusy(true);
     setError('');
     try { await fn(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
-  }
-
-  async function copy(text: string, what: string) {
-    await api.copyText(text);
-    setCopied(what);
-    setTimeout(() => setCopied(''), 1500);
   }
 
   const addDesktop = () => act(async () => {
@@ -173,7 +167,7 @@ export function ShareDialog({ conn, info, onStart, onStop, onClose }: Props) {
             <>
               <div className="cmd-box">
                 <code>{info.command}</code>
-                <button onClick={() => copy(info.command, 'cmd')}>{copied === 'cmd' ? 'Copied ✓' : 'Copy'}</button>
+                <CopyButton copy={info.command} />
               </div>
               <div className="muted small">The token in this command changes every time you share. Do not paste it into chats.</div>
             </>

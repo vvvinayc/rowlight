@@ -115,7 +115,7 @@ const GROUPS: { title: string; items: [keys: string, what: string, how?: string]
       ['Ctrl+Home / Ctrl+End', 'First / last cell (End of a limited result loads more rows)'],
       ['Ctrl+A', 'Select all cells'],
       ['Ctrl+V', 'Paste into the selected cells (editable results)', "No need to open the cell first. One value goes into every selected cell; a block copied from Excel or the grid fills from the top-left selected cell. Text with several lines asks: all in this cell, or one line per row. NULL pastes NULL. Nothing is written until you click Save."],
-      ['Ctrl+C', 'Copy the selected cells (paste into Excel)', "One cell is copied exactly, line breaks included. Several cells are copied tab-separated, so they paste into Excel columns. Generate SQL\u2026 gives the rows as INSERT / UPDATE / DELETE."],
+      ['Ctrl+C', 'Copy the selected cells (paste into Excel, Teams)', "One cell is copied exactly, line breaks included. Several cells paste as a table with borders into Excel, Teams and Outlook, and as tab-separated text into editors (Settings: Copy cells as a table with borders). Generate SQL\u2026 gives the rows as INSERT / UPDATE / DELETE."],
       ['Ctrl+Shift+C', 'Copy with column headers'],
       ['F2 / Enter / typing', 'Edit the cell (editable results only)', "Works when the result comes from one table with a primary key and read-only is off. Changes are only saved when you click Save."],
       ['Delete', 'Set the cell to NULL (editable results only)'],

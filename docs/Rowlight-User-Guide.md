@@ -214,9 +214,13 @@ Write `where loan_id = :loan` and run. A box asks for `:loan` and shows exactly 
 | Select a whole row | Click its **row number** (Shift+Click or drag for several) |
 | Select a whole column | Click its **name** (Shift+Click for several columns), then Ctrl+C |
 | Select everything | Click **#** (top left) or Ctrl+A |
-| Copy | **Ctrl+C** (paste into Excel); **Ctrl+Shift+C** with column names |
+| Copy | **Ctrl+C** (paste into Excel, Teams); **Ctrl+Shift+C** with column names |
 | Paste into cells | **Ctrl+V** on selected cells (editable results, see Editing data) |
 | See the full value | Double-click a cell |
+
+**Copied cells paste as a table with borders** into Excel, Teams, Outlook and Word. With **Ctrl+Shift+C** the first row is a bold, shaded heading. Text columns stay text in Excel, so leading zeros and long numbers are kept. Excel doesn't widen its columns when you paste: if a date shows as `########`, double-click the line between the column letters. Editors and Notepad get plain text, and so does a single cell. More than 50,000 cells are copied without borders. Switch it off in **Settings → Copy cells as a table with borders**.
+
+**Every copy button** shows **✓ Copied** when the copy worked, or **✕ Not copied** when it didn't.
 
 **Filtering and sorting**
 - **Filter all columns…** box: quick text filter over every column.
@@ -283,7 +287,7 @@ Run the same query on two connections and see the differences.
   - changed cells show both values (◀ first connection, ▶ second);
   - rows on one side only are tinted.
   - Rows are matched by `id` automatically, or by a column you choose under **Match rows by**.
-  - **Only differences** is on by default; **Copy** pastes the comparison into Excel.
+  - **Only differences** is on by default; **Copy** pastes the comparison into Excel or Teams, with borders.
 - **Any other connection:** **▾** next to the button, or right-click → *Compare with another connection…*. The choice is remembered.
 - **Safe:** only a single `SELECT` / `WITH` query is sent; anything else is refused before running.
 
@@ -313,7 +317,7 @@ Run the same query on two connections and see the differences.
 
 - **Step 1 (once):** add Rowlight to Claude Desktop or Claude Code with the button.
 - **Step 2:** click **✦** on the connection (left panel) to start sharing; click it again to stop. The first time, this opens the setup of step 1. **⋮ → Share with Claude** in the toolbar opens the full dialog.
-- **Claude activity:** click **✦** in the status bar (or ☰ Menu → Claude activity). It shows how many connections are shared now and, per connection, Claude's queries today and in total, table look-ups, failed queries and the last use. Each connection has an on/off switch there. **Queries** opens the history with only the queries Claude ran.
+- **Claude activity:** click **✦** in the status bar (or ☰ Menu → Claude activity). It shows how many connections are shared now and, per connection, Claude's queries today and in total, table look-ups, failed queries and the last use. All your connections are listed, each with an on/off switch. Switching on **connects first** when needed, in the background without a new tab; switching off only stops sharing, the connection stays open. The **copy** button next to a name copies the exact name, to tell Claude which connection to use (also: right-click a connection on the left → *Copy name*). **Queries** opens the history with only the queries Claude ran.
   - The small number next to ✦ on a connection counts Claude's requests (queries and look-ups) since you started sharing.
   - The totals start with the Claude queries still in your history.
 - Local only (127.0.0.1), a new secret token each time, read-only on the server too.
@@ -323,6 +327,7 @@ Run the same query on two connections and see the differences.
 
 - **Auto-LIMIT** for SELECTs (0 = off): the same value as **Rows ▾** in the query toolbar.
 - **Connections above the tabs** (on by default).
+- **Copy cells as a table with borders** (on by default).
 - **Updates:** automatic or manual, **Check for updates now**.
 - **Smart features** (each can be switched off; **All off** switches all of them off):
   - clause-aware suggestions;

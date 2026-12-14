@@ -17,6 +17,7 @@ interface Props {
   onSelect(id: string): void;
   /** ✦: start / stop sharing with Claude. */
   onToggleShare(id: string): void;
+  onCopyName(name: string): void;
   onConnect(id: string): void;
   onDisconnect(id: string): void;
   /** New connection; with a folder when started from a folder ("New connection here"). */
@@ -196,6 +197,7 @@ export function Sidebar(p: Props) {
                       <button className="ctx-item" onClick={() => { setFolderMenu(null); p.onDisconnect(c.id); }}>⏏ Disconnect</button>
                     </>
                     : <button className="ctx-item" onClick={() => { setFolderMenu(null); p.onConnect(c.id); }}>▶ Connect</button>}
+                  <button className="ctx-item" title="To tell Claude which connection to use" onClick={() => { setFolderMenu(null); p.onCopyName(c.name); }}>⧉ Copy name</button>
                   <button className="ctx-item" onClick={() => { setFolderMenu(null); p.onEdit(c); }}>✎ Edit connection</button>
                 </>;
               })()}

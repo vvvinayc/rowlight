@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cellsToText, keepLineEnds, textToCells } from '../src/shared/gridClipboard';
+import { cellsToHtml, cellsToText, keepLineEnds, textToCells } from '../src/shared/gridClipboard';
 
 const SQL = 'SELECT 1 -- first\nUNION ALL\n\tSELECT "x"';
 
@@ -33,4 +33,38 @@ test('a quote that does not enclose the whole cell is just text', () => {
 test('Windows line ends are kept when a value is edited', () => {
   assert.equal(keepLineEnds('a\r\nb', 'a\nb2\nc'), 'a\r\nb2\r\nc');
   assert.equal(keepLineEnds('a\nb', 'a\nb2'), 'a\nb2');
+});
+
+const tds = (html: string) => [...html.matchAll(/<td style="([^"]*)">(.*?)<\/td>/g)].map((m) => ({ style: m[1], html: m[2] }));
+
+test('table: borders on every cell, a heading only when copied with headers', () => {
+  const rows = [['id', 'name'], [1, 'x']];
+  const withHead = cellsToHtml(rows, true);
+  assert.equal(withHead.match(/<th /g)?.length, 2);
+  assert.equal(withHead.match(/border:1px solid/g)?.length, 4);
+  assert.equal(cellsToHtml(rows, false).match(/<th /g), null);
+});
+
+test('table: values are escaped, so a value can never become HTML', () => {
+  const html = cellsToHtml([['<img src=x onerror="a()">', 'a & b']], false);
+  assert.ok(!html.includes('<img'));
+  assert.ok(html.includes('&lt;img src=x onerror=&quot;a()&quot;&gt;') && html.includes('a &amp; b'));
+});
+
+test('table: ids with leading zeros and long numbers stay text, real numbers stay numbers', () => {
+  const [zero, long, dec, int] = tds(cellsToHtml([['00123', '12345678901234567890', '100.50', 123456789012]], false));
+  assert.ok(zero.style.includes("'\\@'") && long.style.includes("'\\@'"));
+  assert.ok(dec.style.includes("'0.00'"));
+  assert.ok(int.style.includes("'0'"));
+});
+
+test('table: one text value makes the whole column text; NULL and the heading do not', () => {
+  const styles = (rows: unknown[][], head: boolean) => tds(cellsToHtml(rows, head)).map((t) => t.style.includes("'\\@'"));
+  assert.deepEqual(styles([['1'], ['007']], false), [true, true]);
+  assert.deepEqual(styles([['amount'], ['1'], [null]], true), [false, false]);
+});
+
+test('table: line breaks stay in the cell, spaces are kept', () => {
+  const [c] = tds(cellsToHtml([['a\r\nb  c', 'x']], false));
+  assert.equal(c.html, 'a<br style="mso-data-placement:same-cell">b<span style="mso-spacerun:yes">&nbsp;&nbsp;</span>c');
 });

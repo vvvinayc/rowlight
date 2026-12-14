@@ -3,6 +3,8 @@
 import React, { useEffect, useReducer, useRef, useState } from 'react';
 import type { ConnectionConfig, QueryRunResult, ResultSet, SessionInfo } from '../../shared/types';
 import { api, ApiError, errorText, unwrap } from '../api';
+import { copyText } from '../clipboard';
+import { CopyButton } from './CopyButton';
 import { metaCache, subscribe as subscribeMeta } from '../metaCache';
 import { ParamsDialog } from './ParamsDialog';
 import { SaveQueryDialog } from './SavedQueries';
@@ -896,7 +898,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
                     {m.rowCount !== undefined && <span>{m.rowCount.toLocaleString()} rows</span>}
                     <span>{fmtMs(m.durationMs)}</span>
                     <span className="spacer" />
-                    <button className="link small" onClick={async () => { await api.copyText(m.sql); onStatus('Statement copied'); }}>Copy SQL</button>
+                    <CopyButton className="link small" copy={m.sql}>Copy SQL</CopyButton>
                   </div>
                   {/* the whole statement, from its first line (no cut at 800 characters) */}
                   <pre className="msg-sql">{m.sql}</pre>
@@ -922,15 +924,12 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
                   <span className="muted small">&nbsp;to {rs.edit?.database}.{rs.edit?.table}. Nothing is written until you click Save (one transaction).</span>
                   <span className="spacer" />
                   <button className="link" onClick={() => setShowSql((v) => !v)}>{showSql ? 'Hide SQL' : 'Show SQL'}</button>
-                  <button className="link" title="Copy the INSERT / UPDATE / DELETE statements of these changes (nothing is run)" onClick={async () => {
+                  <CopyButton className="link" title="Copy the INSERT / UPDATE / DELETE statements of these changes (nothing is run)" copy={async () => {
                     const cs = e.changeSet();
-                    if (!cs) return;
-                    try {
-                      const lines = await unwrap(api.edit.preview(conn.id, cs));
-                      await api.copyText(lines.join('\n'));
-                      onStatus(`Copied the SQL of ${e.pending.length} pending change${e.pending.length === 1 ? '' : 's'}`);
-                    } catch (err) { onStatus('Could not copy the SQL: ' + errorText(err)); }
-                  }}>Copy SQL</button>
+                    if (!cs) throw new Error('There are no changes to copy.');
+                    await copyText((await unwrap(api.edit.preview(conn.id, cs))).join('\n'));
+                    onStatus(`Copied the SQL of ${e.pending.length} pending change${e.pending.length === 1 ? '' : 's'}`);
+                  }}>Copy SQL</CopyButton>
                   <button onClick={() => e.reset()} disabled={saving}>Revert all</button>
                   <button className="primary" onClick={() => saveChanges(rs)} disabled={saving || running || readOnly}
                     title={readOnly ? 'Turn off Read-only to save' : 'Save the changes of this result in one transaction'}>{saving ? 'Saving…' : 'Save'}</button>

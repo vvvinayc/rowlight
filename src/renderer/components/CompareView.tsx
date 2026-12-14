@@ -2,7 +2,8 @@
 
 import React, { useMemo, useState } from 'react';
 import { compareTables, defaultKey, type RowStatus, type Table } from '../../shared/compare';
-import { api } from '../api';
+import { copyCells } from '../clipboard';
+import { CopyButton } from './CopyButton';
 
 export interface CompareData {
   aName: string;
@@ -50,16 +51,16 @@ export function CompareView({ data, onStatus }: { data: CompareData; onStatus(m:
   const short = (n: string) => (n.length > 18 ? n.slice(0, 17) + '…' : n);
 
   async function copyReport() {
-    const lines = [['status', ...cols.map((i) => diff!.columns[i])].join('\t')];
+    const out: string[][] = [['status', ...cols.map((i) => diff!.columns[i])]];
     for (const r of rows) {
       const st = r.status === 'onlyA' ? `only in ${aName}` : r.status === 'onlyB' ? `only in ${bName}` : r.status;
-      lines.push([st, ...cols.map((i) => {
+      out.push([st, ...cols.map((i) => {
         if (r.status === 'changed' && r.diff.includes(i)) return `${show(r.a![i])} → ${show(r.b![i])}`;
         return show((r.a ?? r.b)![i]);
-      })].join('\t'));
+      })]);
     }
-    await api.copyText(lines.join('\r\n'));
-    onStatus(`Copied ${rows.length} row(s) of the comparison`);
+    const table = await copyCells(out.map((r) => r.join('\t')).join('\r\n'), out, true);
+    onStatus(`Copied ${rows.length} row(s) of the comparison${table ? '' : ' (without borders: too many cells)'}`);
   }
 
   return (
@@ -76,7 +77,7 @@ export function CompareView({ data, onStatus }: { data: CompareData; onStatus(m:
         </label>
         <label className="check small"><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> Only differences</label>
         <span className="spacer" />
-        <button onClick={copyReport} disabled={!rows.length} title="Copy the rows shown (paste into Excel)">Copy</button>
+        <CopyButton copy={copyReport} disabled={!rows.length} title="Copy the rows shown (paste into Excel or Teams)" />
       </div>
       <div className={'compare-summary' + (differences ? ' diff' : ' same')}>
         {differences === 0

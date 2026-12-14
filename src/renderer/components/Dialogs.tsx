@@ -80,6 +80,7 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
   const [limit, setLimit] = useState(String(settings.selectLimit));
   const [mode, setMode] = useState<UpdateMode>(settings.autoUpdate ?? 'auto');
   const [tabGroups, setTabGroups] = useState(settings.tabGroups !== false);
+  const [copyTable, setCopyTable] = useState(settings.copyTable !== false);
   const [smartOn, setSmartOn] = useState<SmartSettings>(() => smartFrom(settings));
   const allOff = SMART_KEYS.every((k) => !smartOn[k]);
   const setAll = (v: boolean) => setSmartOn(Object.fromEntries(SMART_KEYS.map((k) => [k, v])) as unknown as SmartSettings);
@@ -97,7 +98,7 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
   }[upd.state];
   return (
     <div className="modal-backdrop">
-      <form className="modal" onSubmit={(e) => { e.preventDefault(); onSave({ selectLimit: Number(limit) || 0, autoUpdate: mode, tabGroups, smart: smartOn }); }}>
+      <form className="modal" onSubmit={(e) => { e.preventDefault(); onSave({ selectLimit: Number(limit) || 0, autoUpdate: mode, tabGroups, copyTable, smart: smartOn }); }}>
         <h3>Settings</h3>
         <div className="form">
           <label>Theme
@@ -114,6 +115,10 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
           <label className="check" title="Off: all tabs in one row, each with its connection in front">
             <input type="checkbox" checked={tabGroups} onChange={(e) => setTabGroups(e.target.checked)} />
             <span>Connections above the tabs <span className="muted small">— with two or more connections; below are only the tabs of the open one</span></span>
+          </label>
+          <label className="check" title="Off: only tab-separated text, without borders">
+            <input type="checkbox" checked={copyTable} onChange={(e) => setCopyTable(e.target.checked)} />
+            <span>Copy cells as a table with borders <span className="muted small">— for Excel, Teams and Outlook; editors still get plain text</span></span>
           </label>
           <label>Updates {version && <span className="muted">(installed: {version})</span>}
             <select value={mode} onChange={(e) => setMode(e.target.value as UpdateMode)}>
