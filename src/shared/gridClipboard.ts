@@ -57,12 +57,21 @@ const isNumber = (v: unknown) => typeof v === 'number' || (typeof v === 'string'
 const DATE = /^\d{4}-\d\d-\d\d$/;
 const DATE_TIME = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/;
 
-type Kind = 'number' | 'date' | 'datetime' | 'text';
+// Excel does not widen a column on paste and shows ######## for a formatted number that does not fit (about 8 characters).
+const EXCEL_FITS = 8;
+
+/** wide: numbers too long for a fixed format; Excel's General format then still shows them. */
+type Kind = 'number' | 'wide' | 'date' | 'datetime' | 'text';
 
 function columnKind(rows: unknown[][], c: number): Kind {
   const vals = rows.map((r) => r[c]).filter((v) => v !== null && v !== undefined && v !== '');
   if (!vals.length) return 'text';
-  if (vals.every(isNumber)) return 'number';
+  if (vals.every(isNumber)) {
+    const all = vals.map(String);
+    if (all.every((s) => s.length <= EXCEL_FITS)) return 'number';
+    // Long whole numbers are phone and account numbers: as text they show in full. Amounts stay numbers (for SUM).
+    return all.some((s) => /^-?\d{9,}$/.test(s)) && !all.some((s) => s.includes('.')) ? 'text' : 'wide';
+  }
   if (vals.every((v) => DATE.test(String(v)))) return 'date';
   if (vals.every((v) => DATE_TIME.test(String(v)))) return 'datetime';
   return 'text';
@@ -71,6 +80,7 @@ function columnKind(rows: unknown[][], c: number): Kind {
 /** Excel's number format, so it shows the value as Rowlight does (no 1.23E+11, no lost zeros, no local date format). */
 function excelFormat(kind: Kind, s: string): string {
   if (kind === 'text') return '\\@';
+  if (kind === 'wide') return 'General';
   if (kind === 'date') return 'yyyy\\-mm\\-dd';
   if (kind === 'datetime') return 'yyyy\\-mm\\-dd\\ hh\\:mm\\:ss';
   const m = /^-?\d+(?:\.(\d+))?$/.exec(s);
@@ -96,6 +106,6 @@ export function cellsToHtml(rows: unknown[][], header: boolean): string {
     : '';
   return '<table style="border-collapse:collapse">' + head + body.map((r) => '<tr>' + r.map((v, c) => {
     const s = text(v);
-    return `<td style="${border}${kinds[c] === 'number' ? 'text-align:right;' : ''}mso-number-format:'${excelFormat(kinds[c], s)}'">${htmlText(s)}</td>`;
+    return `<td style="${border}${kinds[c] === 'number' || kinds[c] === 'wide' ? 'text-align:right;' : ''}mso-number-format:'${excelFormat(kinds[c], s)}'">${htmlText(s)}</td>`;
   }).join('') + '</tr>').join('') + '</table>';
 }

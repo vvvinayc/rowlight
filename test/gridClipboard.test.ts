@@ -52,7 +52,7 @@ test('table: values are escaped, so a value can never become HTML', () => {
 });
 
 test('table: ids with leading zeros and long numbers stay text, real numbers stay numbers', () => {
-  const [zero, long, dec, int] = tds(cellsToHtml([['00123', '12345678901234567890', '100.50', 123456789012]], false));
+  const [zero, long, dec, int] = tds(cellsToHtml([['00123', '12345678901234567890', '100.50', 1234567]], false));
   assert.ok(zero.style.includes("'\\@'") && long.style.includes("'\\@'"));
   assert.ok(dec.style.includes("'0.00'"));
   assert.ok(int.style.includes("'0'"));
@@ -67,4 +67,12 @@ test('table: one text value makes the whole column text; NULL and the heading do
 test('table: line breaks stay in the cell, spaces are kept', () => {
   const [c] = tds(cellsToHtml([['a\r\nb  c', 'x']], false));
   assert.equal(c.html, 'a<br style="mso-data-placement:same-cell">b<span style="mso-spacerun:yes">&nbsp;&nbsp;</span>c');
+});
+
+test('table: numbers never turn into ######## in a normal Excel column', () => {
+  const formats = (v: string) => tds(cellsToHtml([[v, 'x']], false))[0].style.match(/mso-number-format:'([^']*)'/)![1];
+  assert.equal(formats('500.00'), '0.00');
+  assert.equal(formats('1234567.50'), 'General'); // an amount stays a number
+  assert.equal(formats('9876543210'), '\\@'); // phone and account numbers show in full
+  assert.equal(formats('291040238251'), '\\@');
 });
