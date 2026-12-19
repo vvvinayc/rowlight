@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { bridgeEntry, isBridgeFor } from './claudeDesktop';
+import { bridgeCommand, bridgeEntry, isBridgeFor } from './claudeDesktop';
 import { mcpServerName } from './mcpTools';
 
 export interface CodeStatus {
@@ -21,8 +21,9 @@ export interface CodeStatus {
 }
 
 const home = () => process.env.USERPROFILE ?? os.homedir();
+const CLI = process.platform === 'win32' ? 'claude.exe' : 'claude';
 
-/** Newest claude.exe bundled with a VS Code-family editor extension. */
+/** Newest Claude Code program bundled with a VS Code-family editor extension. */
 function editorBundledCli(): string | undefined {
   const found: { file: string; mtime: number }[] = [];
   for (const editor of ['.vscode', '.vscode-insiders', '.cursor', '.windsurf']) {
@@ -31,7 +32,7 @@ function editorBundledCli(): string | undefined {
     try { names = fs.readdirSync(extDir); } catch { continue; }
     for (const n of names) {
       if (!n.startsWith('anthropic.claude-code')) continue;
-      const file = path.join(extDir, n, 'resources', 'native-binary', 'claude.exe');
+      const file = path.join(extDir, n, 'resources', 'native-binary', CLI);
       try { found.push({ file, mtime: fs.statSync(file).mtimeMs }); } catch { /* no binary */ }
     }
   }
@@ -40,8 +41,10 @@ function editorBundledCli(): string | undefined {
 
 export function findClaudeCli(): string | undefined {
   if (process.env.LITESQL_CLAUDE_CLI) return process.env.LITESQL_CLAUDE_CLI;
-  const candidates = [path.join(home(), '.local', 'bin', 'claude.exe')];
-  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) if (dir) candidates.push(path.join(dir, 'claude.exe'));
+  const candidates = [path.join(home(), '.local', 'bin', CLI)];
+  // Apps started from the Mac Dock or a Linux menu do not get the terminal's PATH.
+  if (process.platform !== 'win32') candidates.push('/opt/homebrew/bin/claude', '/usr/local/bin/claude', path.join(home(), '.npm-global', 'bin', 'claude'));
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) if (dir) candidates.push(path.join(dir, CLI));
   for (const c of candidates) if (fs.existsSync(c)) return c;
   return editorBundledCli();
 }
@@ -62,7 +65,7 @@ export function codeStatus(connectionId: string): CodeStatus {
   const cliPath = findClaudeCli();
   const servers = readClaudeJson().mcpServers ?? {};
   for (const [name, e] of Object.entries<any>(servers)) {
-    if (isBridgeFor(e, connectionId)) return { cliFound: !!cliPath, cliPath, installed: e.command === process.execPath, serverName: name };
+    if (isBridgeFor(e, connectionId)) return { cliFound: !!cliPath, cliPath, installed: e.command === bridgeCommand(), serverName: name };
   }
   return { cliFound: !!cliPath, cliPath, installed: false };
 }

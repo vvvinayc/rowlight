@@ -156,6 +156,16 @@ button.badge.ai { border: none; cursor: pointer; line-height: 16px; }
 .result-tabs { display: flex; gap: 2px; align-items: center; padding: 3px 6px; border-bottom: 1px solid var(--border); }
 .result-tabs button { border: none; background: none; padding: 3px 8px; }
 .result-tabs button.active { background: var(--bg3); }
+.pin-tabs { display: inline-flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-right: 6px; margin-right: 4px; border-right: 1px solid var(--border); }
+.pin-tab { flex: none; display: inline-flex; align-items: center; border-radius: 4px; }
+.pin-tab:hover { background: var(--hover); }
+.pin-tab.active { background: var(--bg3); }
+.pin-tab button { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.pin-tab .ri, .pin-btn.pinned .ri { color: var(--accent); }
+.pin-label { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.result-tabs .pin-close { padding: 3px 6px; color: var(--muted); }
+.result-tabs .spacer ~ * { flex: none; }
+.grid-toolbar > .muted { white-space: nowrap; }
 .result-body { flex: 1; display: flex; min-height: 0; }
 .error-banner { background: var(--err-bg); color: var(--err-text); padding: 6px 10px; border-bottom: 1px solid var(--err-border); white-space: pre-wrap; }
 

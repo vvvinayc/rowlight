@@ -1,9 +1,10 @@
 {
   "name": "rowlight",
   "productName": "Rowlight",
-  "version": "0.17.8",
-  "description": "Rowlight: shine a light on your rows. Safety-first Windows SQL client (MySQL / SQL Server) with SSH tunnels and Claude integration",
+  "version": "0.17.9",
+  "description": "Rowlight: shine a light on your rows. Safety-first SQL client (MySQL / SQL Server) with SSH tunnels and Claude integration",
   "author": "VinayC",
+  "homepage": "https://github.com/vvvinayc/rowlight",
   "main": "dist/main/main.js",
   "private": true,
   "scripts": {
@@ -12,7 +13,9 @@
     "dev": "node scripts/build.mjs --dev",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node scripts/test.mjs",
-    "dist": "npm run typecheck && node scripts/build.mjs && electron-builder --win nsis"
+    "dist": "npm run typecheck && node scripts/build.mjs && electron-builder --win nsis",
+    "dist:linux": "npm run typecheck && node scripts/build.mjs && electron-builder --linux --publish never",
+    "dist:mac": "npm run typecheck && node scripts/build.mjs && electron-builder --mac --publish never"
   },
   "build": {
     "appId": "local.litesql.client",
@@ -29,6 +32,30 @@
       "target": [
         "nsis"
       ]
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Development",
+      "maintainer": "VinayC <vvvinayc@users.noreply.github.com>",
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,

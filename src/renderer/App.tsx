@@ -5,6 +5,7 @@ import type { ConnectionConfig, McpShareInfo, Secrets, SessionInfo, Settings, Ss
 import { defaultReadOnlyForName, DEFAULT_SELECT_LIMIT } from '../shared/defaults';
 import { getThemePref, setThemePref, type ThemePref } from './theme';
 import { api, ApiError, errorText, unwrap } from './api';
+import { mod } from './platform';
 import { metaCache } from './metaCache';
 import { Sidebar } from './components/Sidebar';
 import { TabBar } from './components/TabBar';
@@ -304,16 +305,16 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       // F1 anywhere; Ctrl+/ outside the editor (inside it, Ctrl+/ comments the line).
       const inEditor = !!(e.target as HTMLElement)?.closest?.('.monaco-editor');
-      if ((e.key === 'F1' && !e.ctrlKey && !e.altKey && !e.shiftKey) || (e.ctrlKey && e.key === '/' && !inEditor)) {
+      if ((e.key === 'F1' && !e.ctrlKey && !e.altKey && !e.shiftKey) || (mod(e) && e.key === '/' && !inEditor)) {
         e.preventDefault(); e.stopPropagation(); setShowShortcuts((v) => !v); return;
       }
       // Behind an open dialog the tab shortcuts do nothing (Ctrl+S there belongs to the dialog).
       const dialogOpen = !!document.querySelector('.modal-backdrop');
-      if (e.ctrlKey && !dialogOpen) {
+      if (mod(e) && !dialogOpen) {
         const dir = e.key === 'Tab' && !e.altKey ? (e.shiftKey ? -1 : 1) : e.altKey && !e.shiftKey ? (e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0) : 0;
         if (dir) { e.preventDefault(); e.stopPropagation(); shortcuts.current.step(e.key === 'Tab' ? 'tab' : 'connection', dir); return; }
       }
-      if (!e.ctrlKey || e.altKey) return;
+      if (!mod(e) || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 'p' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); setShowPalette((v) => !v); return; }
       if (k === 'p' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); setShowSaved((v) => !v); }

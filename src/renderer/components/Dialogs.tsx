@@ -5,6 +5,7 @@ import type { ConnectionConfig, Secrets, Settings, SshPromptRequest, UpdateMode,
 import { SMART_KEYS, SMART_LABELS } from '../../shared/defaults';
 import { smartFrom } from '../smart';
 import { api, unwrap } from '../api';
+import { isWindows } from '../platform';
 import { useEffect } from 'react';
 import type { ThemePref } from '../theme';
 
@@ -103,7 +104,7 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
         <div className="form">
           <label>Theme
             <select value={theme} onChange={(e) => onTheme(e.target.value as ThemePref)}>
-              <option value="system">System (follow Windows)</option>
+              <option value="system">{isWindows ? 'System (follow Windows)' : 'System (follow the computer)'}</option>
               <option value="light">Light</option>
               <option value="dark">Dark</option>
             </select>

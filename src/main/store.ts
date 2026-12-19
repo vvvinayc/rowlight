@@ -41,8 +41,11 @@ function writeJson(file: string, value: unknown): void {
 // JSON; they are read once and rewritten encrypted.
 const SEALED = Buffer.from('RLENC1\n');
 
+/** Linux without a keyring (GNOME Keyring / KWallet): Electron would "encrypt" with a fixed, public key. */
+const noKeyring = () => process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text';
+
 function canSeal(): boolean {
-  try { return safeStorage.isEncryptionAvailable(); } catch { return false; }
+  try { return safeStorage.isEncryptionAvailable() && !noKeyring(); } catch { return false; }
 }
 
 export function sealText(plain: string): Buffer {
@@ -92,8 +95,9 @@ export function flushPrivate(): void {
 export function privateEncrypted(): boolean { return canSeal(); }
 
 async function encrypt(plain: string): Promise<string> {
-  if (!(await safeStorage.isAsyncEncryptionAvailable())) {
-    throw new Error('Windows encryption (DPAPI) is not available, so passwords cannot be saved. Use "Ask password every time".');
+  if (noKeyring() || !(await safeStorage.isAsyncEncryptionAvailable())) {
+    const what = process.platform === 'win32' ? 'Windows encryption (DPAPI)' : process.platform === 'darwin' ? 'The Mac Keychain' : 'A keyring (GNOME Keyring or KWallet)';
+    throw new Error(`${what} is not available, so passwords cannot be saved. Use "Ask password every time".`);
   }
   return (await safeStorage.encryptStringAsync(plain)).toString('base64');
 }

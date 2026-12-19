@@ -33,6 +33,10 @@ export function updateStatus(): UpdateStatus {
   return last;
 }
 
+// macOS installs updates only for apps signed with a paid Apple certificate: there Rowlight tells you about the new
+// version and "Download" opens the release page.
+const manualInstall = process.platform === 'darwin';
+
 const enabled = () => app.isPackaged || !!process.env.ROWLIGHT_UPDATE_URL;
 
 export function initUpdater(win: () => BrowserWindow | null, mode: UpdateMode) {
@@ -40,7 +44,9 @@ export function initUpdater(win: () => BrowserWindow | null, mode: UpdateMode) {
   if (!enabled()) return;
   // Test hook: a local folder/server with latest.yml instead of GitHub.
   if (process.env.ROWLIGHT_UPDATE_URL) { autoUpdater.setFeedURL({ provider: 'generic', url: process.env.ROWLIGHT_UPDATE_URL }); autoUpdater.forceDevUpdateConfig = true; }
-  autoUpdater.autoInstallOnAppQuit = !process.env.ROWLIGHT_UPDATE_NO_INSTALL;
+  // The Linux .deb asks for the admin password, so it installs only with "Restart & update", not while closing.
+  const asksPassword = process.platform === 'linux' && !process.env.APPIMAGE;
+  autoUpdater.autoInstallOnAppQuit = !process.env.ROWLIGHT_UPDATE_NO_INSTALL && !manualInstall && !asksPassword;
   autoUpdater.allowPrerelease = false;
   autoUpdater.logger = null;
 
@@ -68,7 +74,7 @@ export function initUpdater(win: () => BrowserWindow | null, mode: UpdateMode) {
 export function setMode(m: UpdateMode) {
   if (!enabled()) return;
   mode = m;
-  autoUpdater.autoDownload = mode === 'auto';
+  autoUpdater.autoDownload = mode === 'auto' && !manualInstall;
   clearInterval(timer);
   timer = undefined;
   if (mode === 'off') return;
@@ -94,6 +100,7 @@ export async function checkNow(manual = true): Promise<UpdateStatus> {
 }
 
 export async function download(): Promise<void> {
+  if (manualInstall) { await openReleases(); return; }
   send({ state: 'downloading', percent: 0 });
   try {
     await autoUpdater.downloadUpdate();

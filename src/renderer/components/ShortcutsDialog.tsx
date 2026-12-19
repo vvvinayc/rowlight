@@ -1,6 +1,7 @@
 // Keyboard shortcuts reference (F1 or Ctrl+/). Grouped and searchable.
 
 import React, { useEffect, useRef, useState } from 'react';
+import { isMac } from '../platform';
 
 const GROUPS: { title: string; items: [keys: string, what: string, how?: string][] }[] = [
   {
@@ -117,6 +118,7 @@ const GROUPS: { title: string; items: [keys: string, what: string, how?: string]
       ['Ctrl+V', 'Paste into the selected cells (editable results)', "No need to open the cell first. One value goes into every selected cell; a block copied from Excel or the grid fills from the top-left selected cell. Text with several lines asks: all in this cell, or one line per row. NULL pastes NULL. Nothing is written until you click Save."],
       ['Ctrl+C', 'Copy the selected cells (paste into Excel, Teams)', "One cell is copied exactly, line breaks included. Several cells paste as a table with borders into Excel, Teams and Outlook, and as tab-separated text into editors (Settings: Copy cells as a table with borders). Generate SQL\u2026 gives the rows as INSERT / UPDATE / DELETE."],
       ['Ctrl+Shift+C', 'Copy with column headers'],
+      ['Pin (button above the grid)', 'Keep this result in its own tab while you run other queries', "Up to 5 per query tab, named by table and time. Click a pinned tab to see it, × to close it. A pinned result is a view-only copy and is gone when you close the query tab or Rowlight."],
       ['F2 / Enter / typing', 'Edit the cell (editable results only)', "Works when the result comes from one table with a primary key and read-only is off. Changes are only saved when you click Save."],
       ['Delete', 'Set the cell to NULL (editable results only)'],
       ['Alt+Enter', 'While editing: new line (opens the large editor)', "Values with several lines always open in the large editor, so their line breaks are kept. Ctrl+Enter there: OK. Or right-click → Edit in a larger box."],
@@ -179,6 +181,7 @@ export function ShortcutsDialog({ onClose }: { onClose(): void }) {
         onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
         <h3>⌨ Keyboard shortcuts</h3>
         <input ref={input} className="shortcuts-search" placeholder="Search shortcuts… (e.g. copy, box, ctrl shift alt)" value={q} onChange={(e) => setQ(e.target.value)} />
+        {isMac && <p className="muted small">On a Mac, use <b>⌘ Command</b> or Ctrl where this list says Ctrl (next / previous tab: Ctrl+Tab only), and ⌥ Option for Alt.</p>}
         <div className="shortcuts-body">
           {groups.length === 0 && <div className="muted pad">No shortcut matches “{q}”.</div>}
           {groups.map((g) => (

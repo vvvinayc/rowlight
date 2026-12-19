@@ -1,0 +1,73 @@
+# Builds Rowlight for macOS and Linux (they cannot be built on a Windows PC).
+# Runs when a release is published and adds the files to it. "Run workflow", or a push to the branch "try-build",
+# only builds and tests.
+name: Mac and Linux builds
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  push:
+    branches: [try-build]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: mac }
+          - { os: ubuntu-latest, target: linux }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: write # to add the files to the release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist:${{ matrix.target }}
+
+      - name: Start the Mac app once
+        if: matrix.target == 'mac'
+        run: |
+          codesign --verify --deep --strict release/mac-arm64/Rowlight.app
+          release/mac-arm64/Rowlight.app/Contents/MacOS/Rowlight & pid=$!
+          sleep 15; kill -0 $pid; kill $pid
+          test -d "$HOME/Library/Application Support/Rowlight"
+
+      - name: Install and start the Linux app once
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb ./release/*.deb
+          xvfb-run -a /opt/Rowlight/rowlight & pid=$!
+          sleep 15; kill -0 $pid; kill $pid
+          test -d "$HOME/.config/Rowlight"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rowlight-${{ matrix.target }}
+          path: |
+            release/*.dmg
+            release/*.AppImage
+            release/*.deb
+            release/latest-*.yml
+          if-no-files-found: error
+
+      - name: Add the files to the release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          shopt -s nullglob
+          gh release upload "$TAG" release/*.dmg release/*.AppImage release/*.deb release/latest-*.yml --clobber

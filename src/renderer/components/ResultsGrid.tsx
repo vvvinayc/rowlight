@@ -8,6 +8,8 @@ import { pastedList } from '../../shared/pasteList';
 import { api, errorText, unwrap } from '../api';
 import { copyCells, copyText } from '../clipboard';
 import { CopyButton } from './CopyButton';
+import { Icon } from './Icon';
+import { isMac, mod } from '../platform';
 import type { GridEditApi, SqlKind } from './useRowEdits';
 import type { ChangeSet } from '../../shared/types';
 import { jsonError, jsonTopLevel, looksLikeJson, prettyJson } from '../../shared/jsonFormat';
@@ -38,6 +40,9 @@ interface Props {
   onLoadMore?(): void;
   /** Loads every remaining row of a limited result. */
   onLoadAll?(): void;
+  /** Pin / unpin this result (own tab, kept while new queries run). */
+  onPin?(): void;
+  pinned?: boolean;
   /** The statement behind this result and its dialect (for Pivot → Copy as SQL). */
   sql?: string;
   dialect?: 'mysql' | 'mssql';
@@ -153,7 +158,7 @@ interface InnerProps extends Props {
   onToggleJson(c: number): void;
 }
 
-function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdit, editNote, hasMore, loadingMore, pageSize, onLoadMore, onLoadAll, sql, dialect, pivot = true, onPreviewSql, onOpenSql, onCellDoubleClick, getCell, jsonCols, expanded, baseIndex, onToggleJson }: InnerProps) {
+function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdit, editNote, hasMore, loadingMore, pageSize, onLoadMore, onLoadAll, onPin, pinned, sql, dialect, pivot = true, onPreviewSql, onOpenSql, onCellDoubleClick, getCell, jsonCols, expanded, baseIndex, onToggleJson }: InnerProps) {
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null);
   const [filters, setFilters] = useState<string[]>(() => columns.map(() => ''));
   const [quick, setQuick] = useState('');
@@ -483,7 +488,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
       return;
     }
     if (editable && focus && (e.key === 'F2' || e.key === 'Enter')) { e.preventDefault(); beginEdit(focus.r, focus.c); return; }
-    if (editable && focus && e.key === 'Delete' && !ctrl) { e.preventDefault(); setNull(); return; }
+    if (editable && focus && (e.key === 'Delete' || (isMac && e.key === 'Backspace')) && !ctrl) { e.preventDefault(); setNull(); return; }
     if (editable && focus && !ctrl && !e.altKey && e.key.length === 1) {
       if (beginEdit(focus.r, focus.c, e.key)) e.preventDefault(); // start typing replaces the value
       return;
@@ -565,6 +570,12 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
             <button className="link" disabled={loadingMore} onClick={() => onLoadMore?.()} title="Load the next page of rows">↓ {pageSize ? pageSize.toLocaleString() + ' more' : 'more'}</button>
             {onLoadAll && <button className="link" disabled={loadingMore} onClick={() => onLoadAll()} title="Load every remaining row of this result">All rows</button>}
           </span>
+        )}
+        {onPin && (
+          <button className={'pin-btn' + (pinned ? ' pinned' : '')} onClick={onPin} aria-pressed={!!pinned}
+            title={pinned ? 'Unpin: close its tab' : 'Pin this result: it stays in its own tab when you run the next query'}>
+            <Icon name={pinned ? 'pinned' : 'pin'} /><span>{pinned ? 'Pinned' : 'Pin'}</span>
+          </button>
         )}
         {valueFilters.map((f, i) => (
           <span key={i} className={'value-chip' + (f.neg ? ' neg' : '')} title="Right-click a cell to add more">
@@ -863,7 +874,7 @@ function LargeEditor({ col, text, caret, onOk, onCancel }: { col: string; text: 
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
-          if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); onOk(value); }
+          if (e.key === 'Enter' && mod(e)) { e.preventDefault(); onOk(value); }
         }}>
         <h3>✎ {col}</h3>
         <textarea ref={ref} className="value-viewer" wrap="off" spellCheck={false} value={value} onChange={(e) => setValue(e.target.value)} />

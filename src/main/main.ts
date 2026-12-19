@@ -1,6 +1,6 @@
 // Electron main process: window, app:// protocol and IPC handlers.
 
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, net, protocol } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, protocol } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -350,18 +350,26 @@ function createWindow() {
       sandbox: true,
     },
   });
-  win.setMenu(null);
+  if (process.platform === 'darwin') {
+    // The Mac always has a menu bar, and copy / paste / quit need it. No Cmd+W / Cmd+R here: those are Rowlight's
+    // (close tab, show results); the standard menu would close or reload the window.
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { role: 'appMenu' }, { role: 'editMenu' },
+      { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'togglefullscreen' }] },
+    ]));
+  } else win.setMenu(null);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.on('before-input-event', (e, input) => {
-    if (input.type === 'keyDown' && input.control && !input.alt) {
+    const ctrl = input.control || (process.platform === 'darwin' && input.meta);
+    if (input.type === 'keyDown' && ctrl && !input.alt) {
       // Zoom everything (text, grid, editor): Ctrl + / Ctrl − / Ctrl 0 (main keyboard or numpad)
       if (['=', '+', 'Add'].includes(input.key)) { e.preventDefault(); zoomBy(1); return; }
       if (['-', '_', 'Subtract'].includes(input.key)) { e.preventDefault(); zoomBy(-1); return; }
       if (input.key === '0' && !input.shift) { e.preventDefault(); setZoom(0); return; }
     }
     if (input.type === 'keyDown' && input.key === 'F12') win?.webContents.toggleDevTools();
-    if (input.type === 'keyDown' && input.control && input.shift && input.key.toLowerCase() === 'r') win?.webContents.reloadIgnoringCache();
+    if (input.type === 'keyDown' && ctrl && input.shift && input.key.toLowerCase() === 'r') win?.webContents.reloadIgnoringCache();
   });
   // Ctrl + mouse wheel
   let lastWheelZoom = 0;

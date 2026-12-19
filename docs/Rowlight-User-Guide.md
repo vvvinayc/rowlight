@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.17.8. Rowlight is a Windows SQL client for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.17.9. Rowlight is a SQL client for Windows, Mac and Linux for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -41,8 +41,20 @@ Press **F1** in the app at any time for the full keyboard shortcut list with sho
 
 ## 1. Install and update
 
-- **Install:** run `Rowlight-Setup-x.y.z.exe` from the GitHub release page. The installer isn't code-signed yet, so Windows SmartScreen may warn: click **More info → Run anyway**.
+Download the file for your computer from the GitHub release page:
+
+| Computer | File | Install |
+|---|---|---|
+| Windows | `Rowlight-Setup-x.y.z.exe` | Run it. The installer isn't code-signed yet, so SmartScreen may warn: click **More info → Run anyway**. |
+| Mac, Apple chip (M1 or newer) | `Rowlight-x.y.z-mac-arm64.dmg` | Open it and drag Rowlight to **Applications**. First start: macOS blocks it because it isn't signed with an Apple certificate; go to **System Settings → Privacy & Security** and click **Open Anyway**. |
+| Mac, Intel chip | `Rowlight-x.y.z-mac-x64.dmg` | The same |
+| Ubuntu, Debian | `Rowlight-x.y.z-linux-amd64.deb` | `sudo apt install ./Rowlight-x.y.z-linux-amd64.deb` |
+| Other Linux | `Rowlight-x.y.z-linux-x86_64.AppImage` | Allow it to run as a program (file properties), then double-click it. |
+
+- **On a Mac**, use **⌘ Command** or Ctrl for the shortcuts in this guide. Next / previous tab is **Ctrl+Tab** only.
+- **Linux saves passwords only with a keyring** (GNOME Keyring or KWallet, normally there already). Without one, choose **Ask password every time**; history, open tabs and saved queries are then stored unencrypted.
 - **Automatic updates:** Rowlight checks GitHub for a new version when it starts, every hour, when you come back to its window and after the PC wakes up. The new version downloads in the background; a bar appears with **Restart & update**, or it installs the next time you close Rowlight.
+- **Mac and Linux:** on a Mac, Rowlight tells you about a new version and **Download** opens the release page; install it as the first time. The Linux `.deb` asks for your password when you click **Restart & update**.
 - **Check now:** **Settings → Updates → Check for updates now**. An older version updates straight to the latest one; it doesn't install every version in between.
 - Updates keep your connections, settings, history and saved queries.
 
@@ -159,6 +171,10 @@ Suggestions work offline (no AI) and appear as you type, or with **Ctrl+Space**.
 - **Rows ▾** in the query toolbar sets how many rows a SELECT returns at first: 100, 200, 500, 1000, 5000 or **All**. It applies to every tab (Settings shows the same value). **All** asks first, because big tables can return millions of rows.
 - **After a limited result:** **↓ 200 more** loads the next page (also when you scroll to the bottom), and **All rows** loads the rest (it asks after 100,000 rows).
 - **Results layout:** **Stacked** (default: every result one below the other, like SSMS) or **Tabs** (one tab per result). The choice is remembered.
+- **Pin a result** to keep it: click **Pin** above the grid. It gets its own tab (table name and the time the query ran), and the next query doesn't replace it. Useful to compare before and after an update.
+  - Up to 5 per query tab. **×** on the tab or **Pinned** above the grid closes it.
+  - It is a copy from that moment: view only, without changes you have not saved. You can still filter, sort, pivot, copy and export it.
+  - Pinned results are kept in memory only: they are gone when you close the query tab or Rowlight.
 - **Messages** shows each statement's time, row count and errors. After `UPDATE` / `DELETE` / `INSERT` it shows what changed (`UPDATE financialForms.x ap · 29 rows affected`), the whole statement from its first line, and **Copy SQL**. The results header says *29 rows affected* instead of *0 rows*.
 - **DB list** in the toolbar switches the database of the tab.
 - **History** (top bar): every query you ran on this connection, searchable; click to insert it.
@@ -302,8 +318,8 @@ Run the same query on two connections and see the differences.
 
 | What | How it is stored |
 |---|---|
-| Passwords | Encrypted with Windows DPAPI (tied to your Windows login), never shown to the window |
-| Query history, open tab text, saved queries, `:param` values | Encrypted with Windows DPAPI (`history\*.dat`, `private.dat`) |
+| Passwords | Encrypted with Windows DPAPI (tied to your Windows login), the Mac Keychain or the Linux keyring; never shown to the window |
+| Query history, open tab text, saved queries, `:param` values | Encrypted the same way (`history\*.dat`, `private.dat`) |
 | Connections (without passwords), settings | Plain files in `%APPDATA%\Rowlight` |
 | CSV / Excel exports | Plain files where you choose |
 

@@ -11,12 +11,14 @@ import { SaveQueryDialog } from './SavedQueries';
 import { CompareView, ComparePicker, type CompareData } from './CompareView';
 import { Icon, MenuButton } from './Icon';
 import { compareTables, isReadOnlyQuery } from '../../shared/compare';
+import { addPin, MAX_PINS, pinTime, type PinnedResult } from '../../shared/pins';
 import { allNumbers, isTextType, listColumn, listPaste, pastedList, toSqlList } from '../../shared/pasteList';
 import { findParams, fillParams } from '../../shared/sqlParams';
 import { applyCommentFix, suggestCommentFix, type CommentFix, formatEditor, minifyJsonInEditor, monaco, registerEditorContext, statementsWithoutWhere, updateHints } from '../monacoSetup';
 import { closestNames, fixBareStars, maskSql, parseMissingName, replaceName, smartStatements, statementAt, withSemicolons, type MissingName } from '../../shared/sqlSmart';
 import { parseTableRefs, baseName } from '../../shared/sqlAssist';
 import { smart } from '../smart';
+import { mod } from '../platform';
 import { editorTheme } from '../theme';
 import { colorOf } from '../../shared/defaults';
 import { ResultsGrid } from './ResultsGrid';
@@ -153,7 +155,10 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   };
   /** "Did you mean …?" for an unknown column / table in the last error. */
   const [fix, setFix] = useState<{ missing: MissingName; options: string[]; sql: string } | null>(null);
-  const [view, setView] = useState<number | 'messages' | 'compare'>(0);
+  const [view, setView] = useState<number | 'messages' | 'compare' | { pin: number }>(0);
+  /** Results kept in their own tab. Only in memory, like every result. */
+  const [pins, setPins] = useState<PinnedResult[]>([]);
+  const resultAt = useRef(0);
   const [compare, setCompare] = useState<CompareData | null>(null);
   const [picker, setPicker] = useState(false);
   const compareSessions = useRef(new Set<string>());
@@ -378,7 +383,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   // Ctrl+R: hide / show the results panel (capture phase, so it also works while the editor has focus).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!activeRef.current || !e.ctrlKey || e.altKey) return;
+      if (!activeRef.current || !mod(e) || e.altKey) return;
       // Ctrl+Enter: run the visible tab, wherever the focus is (editor, results grid, DB list...), but not
       // behind an open dialog or while a grid cell is being edited. Ctrl+Shift+Enter: the whole script.
       if (e.key === 'Enter') {
@@ -454,6 +459,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
     try {
       const r = await unwrap(api.query.run(conn.id, tab.id, sql));
       setResult(r);
+      resultAt.current = Date.now();
       if (r.currentDatabase) setDb(r.currentDatabase);
       const failed = r.messages.find((m) => m.error);
       if (failed?.error) { setError(failed.error.message); suggestFix(failed.error.message, failed.sql || sql); }
@@ -689,6 +695,26 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   const readOnly = session?.readOnly ?? conn.readOnly;
   const current = typeof view === 'number' ? result?.results[view] : undefined;
   const stacked = layout === 'stacked';
+  const pinView = typeof view === 'object' ? pins.find((p) => p.id === view.pin) : undefined;
+  function unpin(id: number) {
+    setPins((list) => list.filter((p) => p.id !== id));
+    if (pinView?.id === id) setView(result?.results.length ? 0 : 'messages');
+  }
+  const pinProps = (rs: ResultSet, i: number) => {
+    const existing = pins.find((p) => p.source === rs);
+    return {
+      pinned: !!existing,
+      onPin: () => {
+        if (existing) { unpin(existing.id); onStatus('Unpinned'); return; }
+        const ref = rs.sql ? parseTableRefs(maskSql(rs.sql), db || conn.database, conn.type)[0] : undefined;
+        const label = ref ? baseName(ref.table) : 'Result';
+        const next = addPin(pins, rs, label, resultAt.current, rs.limitApplied && paging[i]?.hasMore !== false);
+        if (!next) { onStatus(`${MAX_PINS} results are pinned already. Close one first (× on its tab).`); return; }
+        setPins(next);
+        onStatus(`Pinned “${label}”: it stays in its own tab until you close it` + (editsOf(rs).pending.length ? '. Changes you have not saved are not in it' : ''));
+      },
+    };
+  };
   function changeLayout(l: ResultLayout) {
     setLayout(l);
     try { localStorage.setItem(LAYOUT_KEY, l); } catch { /* ignore */ }
@@ -786,9 +812,21 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
       {resultsOpen && <div className="splitter" onMouseDown={startSplit} title="Drag to resize" />}
       <div className={'results' + (resultsOpen ? '' : ' collapsed')}>
         <div className="result-tabs">
+          {pins.length > 0 && (
+            <span className="pin-tabs">
+              {pins.map((p) => (
+                <span key={p.id} className={'pin-tab' + (pinView?.id === p.id ? ' active' : '')} onAuxClick={(e) => e.button === 1 && unpin(p.id)}>
+                  <button onClick={() => setView({ pin: p.id })} title={`Pinned result, run at ${pinTime(p.at)}\n${p.rs.rows.length.toLocaleString()} rows${p.rs.limitApplied ? ' (row limit)' : ''}\n\n${(p.rs.sql ?? '').slice(0, 1500)}`}>
+                    <Icon name="pinned" /><span className="pin-label">{p.label}</span> <span className="muted">{pinTime(p.at)}</span>
+                  </button>
+                  <button className="pin-close" onClick={() => unpin(p.id)} title="Unpin: close this result" aria-label={`Unpin ${p.label}`}>×</button>
+                </span>
+              ))}
+            </span>
+          )}
           {stacked ? (
             !!result?.results.length && (
-              <button className={view !== 'messages' ? 'active' : ''} onClick={() => setView(0)}>
+              <button className={typeof view === 'number' ? 'active' : ''} onClick={() => setView(0)}>
                 Results <span className="muted">({result.results.length})</span>
               </button>
             )
@@ -800,7 +838,9 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
           {compare && <button className={view === 'compare' ? 'active' : ''} onClick={() => setView('compare')} title={compare.sql}>⇄ Compare</button>}
           <button className={view === 'messages' ? 'active' : ''} onClick={() => setView('messages')}>Messages</button>
           <span className="spacer" />
-          {result && (
+          {pinView ? (
+            <span className="muted small">{pinView.rs.rows.length.toLocaleString()} rows{pinView.rs.limitApplied ? ' (row limit)' : ''} · run at {pinTime(pinView.at)}</span>
+          ) : result && (
             <span className="muted small">
               {result.cancelled ? 'Cancelled · ' : ''}{!result.results.length && affectedRows !== undefined
                 ? `${affectedRows.toLocaleString()} row${affectedRows === 1 ? '' : 's'} affected`
@@ -815,7 +855,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
             <button className={stacked ? 'active' : ''} onClick={() => changeLayout('stacked')}>☰ Stacked</button>
           </span>
         </div>
-        {resultsOpen && error && (
+        {resultsOpen && error && !pinView && (
           <div className="error-banner">
             {error}
             {fix && (
@@ -833,9 +873,22 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
         )}
         <div className="result-body" style={resultsOpen ? undefined : { display: 'none' }}>
           <ErrorBoundary label="results grid" onReset={resetAllEdits}>
-          {view === 'compare' && compare ? (
+          {pinView ? (
+            <ResultsGrid
+              key={'pin' + pinView.id}
+              columns={pinView.rs.columns}
+              rows={pinView.rs.rows}
+              resetKey={pinView.rs}
+              exportName={`${conn.name}_${pinView.label}_${pinTime(pinView.at).replace(/:/g, '')}`}
+              onStatus={onStatus}
+              editNote="Pinned: view only"
+              sql={pinView.rs.sql}
+              dialect={conn.type}
+              onOpenSql={onOpenSql}
+            />
+          ) : view === 'compare' && compare ? (
             <CompareView key={compare.sql + compare.ms} data={compare} onStatus={onStatus} />
-          ) : stacked && view !== 'messages' && result && result.results.length > 0 ? (
+          ) : stacked && typeof view === 'number' && result && result.results.length > 0 ? (
             <div className="stacked">
               {result.results.map((rs, i) => (
                 <div key={i} className="stacked-item"
@@ -859,6 +912,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
                     pageSize={rs.pageLimit}
                     onLoadMore={() => loadMore(i)}
                     onLoadAll={() => loadAll(i)}
+                    {...pinProps(rs, i)}
                     sql={rs.sql}
                     dialect={conn.type}
                     onPreviewSql={previewSql}
@@ -882,6 +936,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
               pageSize={current.pageLimit}
               onLoadMore={() => typeof view === 'number' && loadMore(view)}
               onLoadAll={() => typeof view === 'number' && loadAll(view)}
+              {...pinProps(current, view as number)}
               sql={current.sql}
               dialect={conn.type}
               onPreviewSql={previewSql}

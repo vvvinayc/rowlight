@@ -61,8 +61,9 @@ export function claudeConfigDirs(): string[] {
   const dirs: string[] = [];
   // Current Microsoft Store builds keep their real settings in %LOCALAPPDATA%\Claude-Data\claude_<id>\.
   // This is the one Claude Desktop actually reads, so it goes first.
-  const dataRoot = path.join(process.env.LOCALAPPDATA ?? '', 'Claude-Data');
-  try {
+  const local = process.env.LOCALAPPDATA; // Windows only
+  const dataRoot = path.join(local ?? '', 'Claude-Data');
+  if (local) try {
     for (const d of fs.readdirSync(dataRoot)) {
       const dir = path.join(dataRoot, d);
       if (fs.existsSync(path.join(dir, CONFIG_FILE))) dirs.push(dir);
@@ -70,8 +71,8 @@ export function claudeConfigDirs(): string[] {
   } catch { /* not this kind of install */ }
   const roaming = path.join(app.getPath('appData'), 'Claude');
   if (fs.existsSync(roaming)) dirs.push(roaming);
-  const packages = path.join(process.env.LOCALAPPDATA ?? '', 'Packages');
-  try {
+  const packages = path.join(local ?? '', 'Packages');
+  if (local) try {
     for (const d of fs.readdirSync(packages)) {
       if (/^Claude_/i.test(d)) dirs.push(path.join(packages, d, 'LocalCache', 'Roaming', 'Claude'));
     }
@@ -81,16 +82,32 @@ export function claudeConfigDirs(): string[] {
 
 function bridgeScriptPath(): string {
   // In the installed app the bridge is unpacked next to app.asar so a plain Node process can run it.
-  return path.join(__dirname, '..', 'bridge', 'bridge.js').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
+  const inApp = path.join(__dirname, '..', 'bridge', 'bridge.js').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
+  if (!appImage()) return inApp;
+  // A Linux AppImage is mounted in a new folder at every start: keep a copy where the path stays the same.
+  const fixed = path.join(app.getPath('userData'), 'bridge.js');
+  try {
+    const code = fs.readFileSync(inApp);
+    if (!fs.existsSync(fixed) || !fs.readFileSync(fixed).equals(code)) fs.writeFileSync(fixed, code);
+  } catch { /* keep the copy from the last start */ }
+  return fixed;
 }
+
+/** The .AppImage file itself when running as one (Linux). */
+const appImage = () => (process.platform === 'linux' ? process.env.APPIMAGE : undefined);
+
+/** The program Claude starts for the bridge. */
+export const bridgeCommand = () => appImage() ?? process.execPath;
 
 export interface McpEntry { command: string; args: string[]; env?: Record<string, string> }
 
 /** How to start the bridge for one connection (used for Claude Desktop and Claude Code). No token inside. */
 export function bridgeEntry(connectionId: string, connectionName: string): McpEntry {
   return {
-    command: process.execPath,
-    args: [bridgeScriptPath(), '--connection', connectionId, '--name', connectionName, '--shares', sharesFilePath()],
+    command: bridgeCommand(),
+    // --no-sandbox at the end: the bridge ignores it, and it stops the AppImage launcher from putting the same
+    // switch in front of the script, where the Node mode would refuse it.
+    args: [bridgeScriptPath(), '--connection', connectionId, '--name', connectionName, '--shares', sharesFilePath(), ...(appImage() ? ['--no-sandbox'] : [])],
     env: { ELECTRON_RUN_AS_NODE: '1' },
   };
 }
@@ -127,7 +144,7 @@ export function desktopStatus(connectionId: string): DesktopStatus {
       const cfg = readConfig(f);
       for (const [name, e] of Object.entries(cfg.mcpServers ?? {})) {
         if (isOurs(e, connectionId)) {
-          return { found: true, installed: e.command === process.execPath && e.args[0] === bridgeScriptPath(), serverName: name, files };
+          return { found: true, installed: e.command === bridgeCommand() && e.args[0] === bridgeScriptPath(), serverName: name, files };
         }
       }
     } catch { /* unreadable: treat as not installed */ }

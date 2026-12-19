@@ -1,6 +1,6 @@
 # Rowlight
 
-**Shine a light on your rows.** A fast, safety-first SQL client for Windows with built-in SSH tunnelling and
+**Shine a light on your rows.** A fast, safety-first SQL client for Windows, Mac and Linux with built-in SSH tunnelling and
 Claude AI integration. Works with **MySQL / MariaDB** and **Microsoft SQL Server**.
 
 Rowlight is made for people who query production databases that sit behind an SSH bastion. You get the everyday
@@ -186,6 +186,7 @@ confirmation, with an extra warning for prod/DR names.
 
 Download the latest **`Rowlight Setup x.y.z.exe`** from [Releases](../../releases) and run it (per-user install).
 The installer isn't code-signed, so Windows SmartScreen may warn: *More info → Run anyway*.
+Mac (`.dmg`) and Linux (`.deb`, `.AppImage`): see *Install and update* in the [user guide](docs/Rowlight-User-Guide.md).
 
 Your data lives in `%APPDATA%\Rowlight` (connections, SSH profiles, settings, history).
 
@@ -202,7 +203,7 @@ Versions before 0.11.0 don't have the updater: install 0.11.0 (or newer) once by
 
 ## Build from source
 
-Requires **Node.js 22.18+** on Windows.
+Requires **Node.js 22.18+**.
 
 ```powershell
 git clone <this repository>
@@ -217,6 +218,7 @@ npm run dev        # build + start with live rebuild (Ctrl+Shift+R reloads the U
 | `npm run typecheck` | TypeScript type check |
 | `npm test` | Unit tests (read-only checker, auto-LIMIT, editing SQL builder) |
 | `npm run dist` | Type check, build and create the Windows installer in `release/` |
+| `npm run dist:mac` / `npm run dist:linux` | The same on a Mac / on Linux (GitHub does this for every release: `.github/workflows/mac-linux.yml`) |
 
 If Electron says it failed to install, run `node node_modules/electron/install.js` once.
 
@@ -266,7 +268,7 @@ test/                unit tests
 
 ## Known limitations
 
-- Windows only for now (it's Electron, so macOS/Linux builds are possible with small changes).
+- The Mac and Linux versions are new and less tested than the Windows one. The Mac app isn't signed with an Apple certificate: macOS asks for **Open Anyway** once, and updates are installed by hand.
 - MySQL `DELIMITER` scripts (stored procedure bodies) aren't supported; SQL Server scripts split on `GO`.
 - Results are held in memory, so use LIMIT / auto-LIMIT for very large tables.
 
