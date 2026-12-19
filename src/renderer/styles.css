@@ -153,10 +153,15 @@ button.badge.ai { border: none; cursor: pointer; line-height: 16px; }
 .results { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .results.collapsed { flex: none; border-top: 1px solid var(--border); }
 .result-tabs .results-toggle { color: var(--muted); }
-.result-tabs { display: flex; gap: 2px; align-items: center; padding: 3px 6px; border-bottom: 1px solid var(--border); }
+.result-tabs { container-type: inline-size; position: relative; z-index: 20; display: flex; gap: 2px; align-items: center; padding: 3px 6px; border-bottom: 1px solid var(--border); }
 .result-tabs button { border: none; background: none; padding: 3px 8px; }
 .result-tabs button.active { background: var(--bg3); }
-.pin-tabs { display: inline-flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-right: 6px; margin-right: 4px; border-right: 1px solid var(--border); }
+.pin-tabs, .pin-menu { display: inline-flex; gap: 2px; padding-right: 6px; margin-right: 4px; border-right: 1px solid var(--border); }
+.pin-menu.two { display: none; }
+@container (max-width: 900px) { .pin-menu.two { display: inline-flex; } .pin-tabs.two { display: none; } }
+.pin-menu .dropdown { left: auto; right: 0; }
+.pin-menu .ri { color: var(--accent); }
+.result-tabs .spacer ~ .pin-tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .pin-tab { flex: none; display: inline-flex; align-items: center; border-radius: 4px; }
 .pin-tab:hover { background: var(--hover); }
 .pin-tab.active { background: var(--bg3); }
@@ -280,9 +285,15 @@ legend { padding: 0 4px; }
 /* ---------- stacked results (SSMS style) ---------- */
 .layout-switch { display: flex; margin-left: 10px; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
 .layout-switch button { border: none; border-radius: 0; padding: 2px 8px; font-size: 12px; }
-.stacked { flex: 1; overflow: auto; display: flex; flex-direction: column; }
+.stacked { flex: 1; min-width: 0; overflow: hidden auto; display: flex; flex-direction: column; }
 .stacked-item { flex: none; display: flex; flex-direction: column; min-height: 150px; border-bottom: 4px solid var(--bg2); }
 .stacked-head { display: flex; gap: 10px; align-items: center; padding: 4px 8px; background: var(--bg2); border-bottom: 1px solid var(--border); }
+.stacked-head.pinned { position: sticky; top: 0; z-index: 4; background: color-mix(in srgb, var(--accent) 14%, var(--bg)); white-space: nowrap; }
+.stacked-head.pinned .ri { color: var(--accent); }
+.stacked-head .pin-fold, .stacked-head .pin-close { border: none; background: none; padding: 0 5px; }
+.stacked-item.folded { min-height: 0; }
+.pin-body, .pin-view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pin-note { font-style: italic; color: var(--muted); }
 .stacked-sql { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: Consolas, monospace; font-size: 12px; }
 
 /* ---------- history actions ---------- */
@@ -635,3 +646,7 @@ button.status-claude.on { background: var(--ai-bg); color: var(--ai-text); }
 .comment-fix-list { margin: 0 0 10px; padding-left: 20px; max-height: 22vh; overflow: auto; }
 .comment-fix-list code { color: var(--ok); }
 .comment-fix-sql { height: 36vh; }
+
+/* Grid toolbar: the filter box gives way first; a second row only in a narrow window, so no button is cut off. */
+.grid-toolbar .grid-quick { min-width: 100px; }
+@media (max-width: 1250px) { .grid-toolbar { flex-wrap: wrap; } }

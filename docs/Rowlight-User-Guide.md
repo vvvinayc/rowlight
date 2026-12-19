@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.17.9. Rowlight is a SQL client for Windows, Mac and Linux for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.17.10. Rowlight is a SQL client for Windows, Mac and Linux for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -171,8 +171,10 @@ Suggestions work offline (no AI) and appear as you type, or with **Ctrl+Space**.
 - **Rows ▾** in the query toolbar sets how many rows a SELECT returns at first: 100, 200, 500, 1000, 5000 or **All**. It applies to every tab (Settings shows the same value). **All** asks first, because big tables can return millions of rows.
 - **After a limited result:** **↓ 200 more** loads the next page (also when you scroll to the bottom), and **All rows** loads the rest (it asks after 100,000 rows).
 - **Results layout:** **Stacked** (default: every result one below the other, like SSMS) or **Tabs** (one tab per result). The choice is remembered.
-- **Pin a result** to keep it: click **Pin** above the grid. It gets its own tab (table name and the time the query ran), and the next query doesn't replace it. Useful to compare before and after an update.
-  - Up to 5 per query tab. **×** on the tab or **Pinned** above the grid closes it.
+- **Pin a result** to keep it: click **Pin** above the grid. The next query doesn't replace it. Useful to compare before and after an update.
+  - **Stacked:** pinned results stay on top and new results come below them, so you see both. The small arrow folds a pinned result to one line.
+  - **Tabs:** pinned results are at the top right, with the table name and the time the query ran. With three or more there is one **pinned** button with a list.
+  - Up to 5 per query tab. **×** or **Unpin** closes it.
   - It is a copy from that moment: view only, without changes you have not saved. You can still filter, sort, pivot, copy and export it.
   - Pinned results are kept in memory only: they are gone when you close the query tab or Rowlight.
 - **Messages** shows each statement's time, row count and errors. After `UPDATE` / `DELETE` / `INSERT` it shows what changed (`UPDATE financialForms.x ap · 29 rows affected`), the whole statement from its first line, and **Copy SQL**. The results header says *29 rows affected* instead of *0 rows*.

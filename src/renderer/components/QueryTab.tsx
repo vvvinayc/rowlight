@@ -159,6 +159,18 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   /** Results kept in their own tab. Only in memory, like every result. */
   const [pins, setPins] = useState<PinnedResult[]>([]);
   const resultAt = useRef(0);
+  /** Pins folded to one line in the stacked layout. */
+  const [foldedPins, setFoldedPins] = useState<number[]>([]);
+  const stackRef = useRef<HTMLDivElement>(null);
+  // A new result below the pins must be visible: otherwise it looks as if the query returned nothing.
+  useEffect(() => {
+    const box = stackRef.current;
+    const item = box?.querySelector('.first-new');
+    if (!box || !item || !pins.length) return;
+    const b = box.getBoundingClientRect(), r = item.getBoundingClientRect();
+    if (r.top < b.top) box.scrollTop += r.top - b.top;
+    else if (r.bottom > b.bottom) box.scrollTop += Math.min(r.bottom - b.bottom, r.top - b.top);
+  }, [result]); // eslint-disable-line react-hooks/exhaustive-deps
   const [compare, setCompare] = useState<CompareData | null>(null);
   const [picker, setPicker] = useState(false);
   const compareSessions = useRef(new Set<string>());
@@ -698,8 +710,32 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   const pinView = typeof view === 'object' ? pins.find((p) => p.id === view.pin) : undefined;
   function unpin(id: number) {
     setPins((list) => list.filter((p) => p.id !== id));
-    if (pinView?.id === id) setView(result?.results.length ? 0 : 'messages');
+    setFoldedPins((l) => l.filter((x) => x !== id));
+    if (pinView?.id === id || (!result?.results.length && pins.length === 1)) setView(result?.results.length ? 0 : 'messages');
   }
+  // Stacked: pins on top, new results below. A pin whose result is still on screen is not shown twice.
+  const stackPins = pins.filter((p) => !result?.results.includes(p.source));
+  const pinTitle = (p: PinnedResult) => `Pinned result, run at ${pinTime(p.at)}\n${p.rs.rows.length.toLocaleString()} rows${p.rs.limitApplied ? ' (row limit)' : ''}\n\n${(p.rs.sql ?? '').slice(0, 1500)}`;
+  const pinInfo = (p: PinnedResult) => (
+    <>
+      <Icon name="pinned" /><b className="pin-label">{p.label}</b>
+      <span className="muted pin-when">run at {pinTime(p.at)} · {p.rs.rows.length.toLocaleString()} rows{p.rs.limitApplied ? ' (row limit)' : ''}</span>
+    </>
+  );
+  const pinGrid = (p: PinnedResult) => (
+    <ResultsGrid
+      key={'pin' + p.id}
+      columns={p.rs.columns}
+      rows={p.rs.rows}
+      resetKey={p.rs}
+      exportName={`${conn.name}_${p.label}_${pinTime(p.at).replace(/:/g, '')}`}
+      onStatus={onStatus}
+      editNote="Pinned: view only"
+      sql={p.rs.sql}
+      dialect={conn.type}
+      onOpenSql={onOpenSql}
+    />
+  );
   const pinProps = (rs: ResultSet, i: number) => {
     const existing = pins.find((p) => p.source === rs);
     return {
@@ -709,16 +745,16 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
         const ref = rs.sql ? parseTableRefs(maskSql(rs.sql), db || conn.database, conn.type)[0] : undefined;
         const label = ref ? baseName(ref.table) : 'Result';
         const next = addPin(pins, rs, label, resultAt.current, rs.limitApplied && paging[i]?.hasMore !== false);
-        if (!next) { onStatus(`${MAX_PINS} results are pinned already. Close one first (× on its tab).`); return; }
+        if (!next) { onStatus(`${MAX_PINS} results are pinned already. Unpin one first.`); return; }
         setPins(next);
-        onStatus(`Pinned “${label}”: it stays in its own tab until you close it` + (editsOf(rs).pending.length ? '. Changes you have not saved are not in it' : ''));
+        onStatus(`Pinned “${label}”: ${stacked ? 'it stays on top when you run the next query' : 'it stays in its own tab until you close it'}` + (editsOf(rs).pending.length ? '. Changes you have not saved are not in it' : ''));
       },
     };
   };
   function changeLayout(l: ResultLayout) {
     setLayout(l);
     try { localStorage.setItem(LAYOUT_KEY, l); } catch { /* ignore */ }
-    if (l === 'tabs' && typeof view === 'number') setView(0);
+    if (typeof view === 'number' || typeof view === 'object') setView(result?.results.length || (l === 'stacked' && pins.length) ? 0 : 'messages');
   }
   const totalRows = result?.results.reduce((a, b) => a + b.rows.length, 0) ?? 0;
   // UPDATE / DELETE / INSERT: the header shows "29 rows affected", not "0 rows".
@@ -812,22 +848,10 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
       {resultsOpen && <div className="splitter" onMouseDown={startSplit} title="Drag to resize" />}
       <div className={'results' + (resultsOpen ? '' : ' collapsed')}>
         <div className="result-tabs">
-          {pins.length > 0 && (
-            <span className="pin-tabs">
-              {pins.map((p) => (
-                <span key={p.id} className={'pin-tab' + (pinView?.id === p.id ? ' active' : '')} onAuxClick={(e) => e.button === 1 && unpin(p.id)}>
-                  <button onClick={() => setView({ pin: p.id })} title={`Pinned result, run at ${pinTime(p.at)}\n${p.rs.rows.length.toLocaleString()} rows${p.rs.limitApplied ? ' (row limit)' : ''}\n\n${(p.rs.sql ?? '').slice(0, 1500)}`}>
-                    <Icon name="pinned" /><span className="pin-label">{p.label}</span> <span className="muted">{pinTime(p.at)}</span>
-                  </button>
-                  <button className="pin-close" onClick={() => unpin(p.id)} title="Unpin: close this result" aria-label={`Unpin ${p.label}`}>×</button>
-                </span>
-              ))}
-            </span>
-          )}
           {stacked ? (
-            !!result?.results.length && (
+            (!!result?.results.length || pins.length > 0) && (
               <button className={typeof view === 'number' ? 'active' : ''} onClick={() => setView(0)}>
-                Results <span className="muted">({result.results.length})</span>
+                Results <span className="muted">({result?.results.length ?? 0}{pins.length ? ` + ${pins.length} pinned` : ''})</span>
               </button>
             )
           ) : result?.results.map((rs, i) => (
@@ -838,9 +862,27 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
           {compare && <button className={view === 'compare' ? 'active' : ''} onClick={() => setView('compare')} title={compare.sql}>⇄ Compare</button>}
           <button className={view === 'messages' ? 'active' : ''} onClick={() => setView('messages')}>Messages</button>
           <span className="spacer" />
-          {pinView ? (
-            <span className="muted small">{pinView.rs.rows.length.toLocaleString()} rows{pinView.rs.limitApplied ? ' (row limit)' : ''} · run at {pinTime(pinView.at)}</span>
-          ) : result && (
+          {!stacked && pins.length > 0 && pins.length < 3 && (
+            <span className={'pin-tabs' + (pins.length === 2 ? ' two' : '')}>
+              {pins.map((p) => (
+                <span key={p.id} className={'pin-tab' + (pinView?.id === p.id ? ' active' : '')} onAuxClick={(e) => e.button === 1 && unpin(p.id)}>
+                  <button onClick={() => setView({ pin: p.id })} title={pinTitle(p)}>
+                    <Icon name="pinned" /><span className="pin-label">{p.label}</span> <span className="muted">{pinTime(p.at)}</span>
+                  </button>
+                  <button className="pin-close" onClick={() => unpin(p.id)} title="Unpin: close this result" aria-label={`Unpin ${p.label}`}>×</button>
+                </span>
+              ))}
+            </span>
+          )}
+          {!stacked && pins.length >= 2 && ( /* with two: only when the panel is too narrow for two tabs (styles.css) */
+            <span className={'pin-menu' + (pins.length === 2 ? ' two' : '')}>
+              <MenuButton className={pinView ? 'active' : ''} title="Pinned results"
+                items={pins.map((p) => ({ label: p.label, hint: `${pinTime(p.at)} · ${p.rs.rows.length.toLocaleString()} rows`, icon: p.id === pinView?.id ? 'check' as const : 'pinned' as const, onClick: () => setView({ pin: p.id }) }))}>
+                <Icon name="pinned" /> {pins.length} pinned ▾
+              </MenuButton>
+            </span>
+          )}
+          {!pinView && result && (
             <span className="muted small">
               {result.cancelled ? 'Cancelled · ' : ''}{!result.results.length && affectedRows !== undefined
                 ? `${affectedRows.toLocaleString()} row${affectedRows === 1 ? '' : 's'} affected`
@@ -874,27 +916,40 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
         <div className="result-body" style={resultsOpen ? undefined : { display: 'none' }}>
           <ErrorBoundary label="results grid" onReset={resetAllEdits}>
           {pinView ? (
-            <ResultsGrid
-              key={'pin' + pinView.id}
-              columns={pinView.rs.columns}
-              rows={pinView.rs.rows}
-              resetKey={pinView.rs}
-              exportName={`${conn.name}_${pinView.label}_${pinTime(pinView.at).replace(/:/g, '')}`}
-              onStatus={onStatus}
-              editNote="Pinned: view only"
-              sql={pinView.rs.sql}
-              dialect={conn.type}
-              onOpenSql={onOpenSql}
-            />
+            <div className="pin-view">
+              <div className="stacked-head pinned">
+                {pinInfo(pinView)}
+                <span className="pin-note">not your latest query</span>
+                <span className="spacer" />
+                <button onClick={() => setView(result?.results.length ? 0 : 'messages')}>Back to results</button>
+                <button onClick={() => unpin(pinView.id)}>Unpin</button>
+              </div>
+              {pinGrid(pinView)}
+            </div>
           ) : view === 'compare' && compare ? (
             <CompareView key={compare.sql + compare.ms} data={compare} onStatus={onStatus} />
-          ) : stacked && typeof view === 'number' && result && result.results.length > 0 ? (
-            <div className="stacked">
-              {result.results.map((rs, i) => (
-                <div key={i} className="stacked-item"
-                  style={result.results.length === 1 ? { flex: 1 } : { height: stackedHeight(rs.rows.length) }}>
-                  {result.results.length > 1 && <div className="stacked-head">
-                    <b>Result {i + 1}</b>
+          ) : stacked && typeof view === 'number' && (!!result?.results.length || stackPins.length > 0) ? (
+            <div className="stacked" ref={stackRef}>
+              {stackPins.map((p) => {
+                const folded = foldedPins.includes(p.id);
+                return (
+                  <div key={'pin' + p.id} className={'stacked-item pinned' + (folded ? ' folded' : '')} style={folded ? undefined : { height: Math.min(260, stackedHeight(p.rs.rows.length) + 30) }}>
+                    <div className="stacked-head pinned" title={pinTitle(p)}>
+                      <button className="pin-fold" onClick={() => setFoldedPins((l) => (folded ? l.filter((x) => x !== p.id) : [...l, p.id]))}
+                        title={folded ? 'Show the rows' : 'Fold to one line'} aria-expanded={!folded}><Icon name={folded ? 'chevronRight' : 'chevronDown'} /></button>
+                      {pinInfo(p)}
+                      <code className="stacked-sql">{(p.rs.sql ?? '').replace(/\s+/g, ' ')}</code>
+                      <button className="pin-close" onClick={() => unpin(p.id)} title="Unpin: close this result" aria-label={`Unpin ${p.label}`}>×</button>
+                    </div>
+                    <div className="pin-body" style={folded ? { display: 'none' } : undefined}>{pinGrid(p)}</div>
+                  </div>
+                );
+              })}
+              {result?.results.map((rs, i) => (
+                <div key={i} className={'stacked-item' + (i === 0 ? ' first-new' : '')}
+                  style={result.results.length === 1 ? (stackPins.length ? { flex: `1 0 ${Math.min(240, stackedHeight(rs.rows.length) + 30)}px` } : { flex: 1 }) : { height: stackedHeight(rs.rows.length) }}>
+                  {(result.results.length > 1 || stackPins.length > 0) && <div className="stacked-head">
+                    <b>{result.results.length > 1 ? `Result ${i + 1}` : 'Latest result'}</b>
                     <span className="muted">{rs.rows.length.toLocaleString()} rows{rs.limitApplied && paging[i]?.hasMore !== false ? ' · row limit, more available' : ''}</span>
                     {rs.sql && <code className="stacked-sql" title={rs.sql}>{rs.sql.replace(/\s+/g, ' ')}</code>}
                   </div>}

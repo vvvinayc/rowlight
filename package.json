@@ -1,7 +1,7 @@
 {
   "name": "rowlight",
   "productName": "Rowlight",
-  "version": "0.17.9",
+  "version": "0.17.10",
   "description": "Rowlight: shine a light on your rows. Safety-first SQL client (MySQL / SQL Server) with SSH tunnels and Claude integration",
   "author": "VinayC",
   "homepage": "https://github.com/vvvinayc/rowlight",
