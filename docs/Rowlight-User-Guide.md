@@ -41,7 +41,7 @@ Press **F1** in the app at any time for the full keyboard shortcut list with sho
 
 ## 1. Install and update
 
-Download the file for your computer from the GitHub release page:
+Download the file for your computer from the GitHub release page. The Mac and Linux files are new and may be added later than the Windows one:
 
 | Computer | File | Install |
 |---|---|---|

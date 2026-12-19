@@ -1,12 +1,19 @@
 # Builds Rowlight for macOS and Linux (they cannot be built on a Windows PC).
-# Runs when a release is published and adds the files to it. "Run workflow", or a push to the branch "try-build",
-# only builds and tests.
+# Started by hand. With a release tag (v1.2.3) it builds that version and adds the files to its release; without a tag,
+# or on a push to the branch "try-build", it only builds and tests.
 name: Mac and Linux builds
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to add the files to (empty = only build and test)
+        default: ''
+      system:
+        description: Which files to build
+        type: choice
+        options: [linux, mac, both]
+        default: linux
   push:
     branches: [try-build]
 
@@ -18,15 +25,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: macos-latest, target: mac }
-          - { os: ubuntu-latest, target: linux }
-    runs-on: ${{ matrix.os }}
+        target: ${{ fromJSON(inputs.system == 'linux' && '["linux"]' || inputs.system == 'mac' && '["mac"]' || '["mac","linux"]') }}
+    runs-on: ${{ matrix.target == 'mac' && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
       contents: write # to add the files to the release
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -63,11 +70,11 @@ jobs:
           if-no-files-found: error
 
       - name: Add the files to the release
-        if: github.event_name == 'release'
+        if: inputs.tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ inputs.tag }}
         run: |
           shopt -s nullglob
           gh release upload "$TAG" release/*.dmg release/*.AppImage release/*.deb release/latest-*.yml --clobber

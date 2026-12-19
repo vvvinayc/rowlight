@@ -186,7 +186,7 @@ confirmation, with an extra warning for prod/DR names.
 
 Download the latest **`Rowlight Setup x.y.z.exe`** from [Releases](../../releases) and run it (per-user install).
 The installer isn't code-signed, so Windows SmartScreen may warn: *More info → Run anyway*.
-Mac (`.dmg`) and Linux (`.deb`, `.AppImage`): see *Install and update* in the [user guide](docs/Rowlight-User-Guide.md).
+Mac (`.dmg`) and Linux (`.deb`, `.AppImage`) files may be added later than the Windows one: see *Install and update* in the [user guide](docs/Rowlight-User-Guide.md).
 
 Your data lives in `%APPDATA%\Rowlight` (connections, SSH profiles, settings, history).
 
@@ -218,7 +218,7 @@ npm run dev        # build + start with live rebuild (Ctrl+Shift+R reloads the U
 | `npm run typecheck` | TypeScript type check |
 | `npm test` | Unit tests (read-only checker, auto-LIMIT, editing SQL builder) |
 | `npm run dist` | Type check, build and create the Windows installer in `release/` |
-| `npm run dist:mac` / `npm run dist:linux` | The same on a Mac / on Linux (GitHub does this for every release: `.github/workflows/mac-linux.yml`) |
+| `npm run dist:mac` / `npm run dist:linux` | The same on a Mac / on Linux (GitHub can do this: `.github/workflows/mac-linux.yml`) |
 
 If Electron says it failed to install, run `node node_modules/electron/install.js` once.
 
