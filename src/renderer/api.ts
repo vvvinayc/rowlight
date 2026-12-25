@@ -1,8 +1,10 @@
 // Typed access to the preload API. Every call returns Result<T>; `unwrap` throws an ApiError instead.
 
 import type {
-  AppError, ChangeSet, ClaudeUsage, TableDetails, SshProfile, UpdateStatus, ColumnInfo, McpShareInfo, ConnectionConfig, HistoryEntry, QueryRunResult, Result, Secrets, SessionInfo, Settings, TableInfo,
+  AppError, ChangeSet, ClaudeUsage, TableDetails, SshProfile, UpdateStatus, ColumnInfo, McpShareInfo, ConnectionConfig, HistoryEntry, QueryRunResult, Result, SaveResult, Secrets, SessionInfo, Settings, TableInfo,
 } from '../shared/types';
+
+import type { MoveData, MoveSummary } from '../shared/moveFile';
 
 type P<T> = Promise<Result<T>>;
 
@@ -40,6 +42,13 @@ interface Api {
     importPreview(): P<ImportPreview | null>;
     importFile(filePath: string, passphrase: string | null): P<{ imported: string[] }>;
   };
+  /** One file for a new laptop. export / pick: the path, or null when cancelled. */
+  move: {
+    export(data: MoveData, passphrase: string | null): P<string | null>;
+    pick(): P<{ filePath: string; sealed: boolean } | null>;
+    open(filePath: string, passphrase: string | null): P<MoveSummary>;
+    apply(filePath: string, passphrase: string | null): P<{ imported: string[]; reused: number; idMap: Record<string, string> }>;
+  };
   session: {
     connect(id: string, secrets?: Secrets): P<SessionInfo>;
     disconnect(id: string): P<void>;
@@ -62,7 +71,7 @@ interface Api {
   };
   edit: {
     preview(id: string, changes: ChangeSet): P<string[]>;
-    save(id: string, tabId: string, changes: ChangeSet): P<number>;
+    save(id: string, tabId: string, changes: ChangeSet, stopOnWarning: boolean): P<SaveResult>;
   };
   mcp: {
     start(id: string): P<McpShareInfo>;

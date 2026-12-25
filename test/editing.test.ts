@@ -23,7 +23,7 @@ test('simpleSelectTable (SQL Server) finds the single table', () => {
 
 test('buildEditInfo needs a primary key in the result', () => {
   const ok = buildEditInfo('lms', 'loans', cols, ['id', 'status', null, 'STATUS']);
-  assert.deepEqual(ok, { database: 'lms', table: 'loans', columnMap: ['id', 'status', null, null], keyColumns: ['id'] });
+  assert.deepEqual(ok, { database: 'lms', table: 'loans', columnMap: ['id', 'status', null, null], keyColumns: ['id'], rules: { id: { notNull: true } } });
   assert.match(buildEditInfo('lms', 'loans', cols, ['status']) as string, /primary key column id/);
   assert.match(buildEditInfo('lms', 'v', cols.map((c) => ({ ...c, key: '' })), ['id']) as string, /no primary key/);
 });

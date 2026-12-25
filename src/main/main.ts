@@ -11,6 +11,7 @@ import { AppFailure, toAppError } from './errors';
 import { DbSession, type SessionHooks } from './session';
 import { exportResult } from './exporter';
 import { exportConnections, importConnections, previewImport } from './connTransfer';
+import { applyMove, exportMove, openMove, pickMove } from './moveFile';
 import { McpShare } from './mcpServer';
 import { migrateOldData, relinkClaudeEntries } from './migrate';
 import { decryptV10, legacyKeys } from './secretRepair';
@@ -124,6 +125,11 @@ function registerIpc() {
   handle('connections:export', (ids: string[], passphrase: string | null) => exportConnections(win!, ids, passphrase));
   handle('connections:importPreview', () => previewImport(win!));
   handle('connections:import', (filePath: string, passphrase: string | null) => importConnections(filePath, passphrase));
+  // ---- move to a new laptop ----
+  handle('move:export', (data: unknown, passphrase: string | null) => exportMove(win!, data, passphrase));
+  handle('move:pick', () => pickMove(win!));
+  handle('move:open', (filePath: string, passphrase: string | null) => openMove(filePath, passphrase));
+  handle('move:apply', (filePath: string, passphrase: string | null) => applyMove(filePath, passphrase));
   // ---- saved SSH profiles ----
   handle('ssh:profiles', () => store.listProfiles());
   handle('ssh:saveProfile', async (p: SshProfile, secrets: Secrets, fromConnectionId?: string) => {
@@ -204,7 +210,7 @@ function registerIpc() {
     fs.appendFileSync(file, `${new Date().toISOString()} v${app.getVersion()} ${String(text).slice(0, 20000)}\n\n`);
   });
   handle('edit:preview', (id: string, changes: ChangeSet) => session(id).previewChanges(changes));
-  handle('edit:save', (id: string, tabId: string, changes: ChangeSet) => session(id).saveChanges(tabId, changes));
+  handle('edit:save', (id: string, tabId: string, changes: ChangeSet, stopOnWarning?: boolean) => session(id).saveChanges(tabId, changes, stopOnWarning !== false));
 
   handle('mcp:start', async (id: string) => {
     const existing = shares.get(id);

@@ -23,6 +23,8 @@ export interface ColumnSource {
 export interface ExecOutput {
   resultSets: { columns: string[]; rows: unknown[][]; sources?: (ColumnSource | null)[] }[];
   affectedRows?: number;
+  /** Warnings the server has about the statement (MySQL); read them with warnings(). */
+  warningCount?: number;
 }
 
 /** One parameterised statement of a change set. expectOne: must affect exactly one row. */
@@ -30,6 +32,15 @@ export interface ParamStatement {
   sql: string;
   params: unknown[];
   expectOne: boolean;
+  /** Which change this is, for error messages: "New row 2 of 3". */
+  label?: string;
+}
+
+export interface ApplyResult {
+  rows: number;
+  /** Per statement: the number the database gave the new row (AUTO_INCREMENT), when it reports one. */
+  insertIds: (string | number | undefined)[];
+  notes: string[];
 }
 
 /** Tab ids starting with this prefix always run READ ONLY (used by the Claude MCP share). */
@@ -46,8 +57,13 @@ export interface Driver {
   /** Runs ONE statement (MySQL) or ONE batch (SQL Server) on the tab's dedicated connection. */
   exec(tabId: string, sql: string): Promise<ExecOutput>;
   cancel(tabId: string): Promise<void>;
-  /** Runs statements in ONE transaction on a separate connection of the tab; rolls back on any failure. */
-  applyStatements(tabId: string, statements: ParamStatement[]): Promise<number>;
+  /** Warnings of the statement that ran last in the tab (MySQL). */
+  warnings?(tabId: string): Promise<string[]>;
+  /**
+   * Runs statements in ONE transaction on a separate connection of the tab; rolls back on any failure.
+   * stopOnWarning: also when the database would store something else than what was typed (MySQL warnings).
+   */
+  applyStatements(tabId: string, statements: ParamStatement[], stopOnWarning: boolean): Promise<ApplyResult>;
   currentDatabase(tabId: string): Promise<string>;
   useDatabase(tabId: string, database: string): Promise<void>;
   setReadOnly(readOnly: boolean): Promise<void>;

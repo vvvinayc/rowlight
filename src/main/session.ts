@@ -1,11 +1,11 @@
 // An open connection = optional SSH tunnel + DB driver. One session per saved connection.
 // Also contains the script runner (read-only checks, auto-LIMIT, timing, history).
 
-import type { ChangeSet, ConnectionConfig, QueryRunResult, ResultSet, Secrets, SessionInfo, StatementMessage } from '../shared/types';
+import type { ChangeSet, ConnectionConfig, QueryRunResult, ResultSet, RowValues, SaveResult, Secrets, SessionInfo, StatementMessage } from '../shared/types';
 import { AppFailure, toAppError } from './errors';
 import { openTunnel, type Tunnel } from './sshTunnel';
 import type { ColumnSource, Driver } from './drivers/driver';
-import { buildEditInfo, buildStatements, isPlainSelect, previewStatements, simpleSelectTable } from './editing';
+import { buildEditInfo, buildStatements, isPlainSelect, newRowKeys, previewStatements, selectByKeys, simpleSelectTable } from './editing';
 import { createMysqlDriver } from './drivers/mysql';
 import { createMssqlDriver } from './drivers/mssql';
 import { applyMssqlRowcount, applyMysqlLimit, checkReadOnly, splitStatements } from './sqlSafety';
@@ -156,6 +156,15 @@ export class DbSession {
           }
           if (r.resultSets.length) msg.rowCount = r.resultSets.reduce((a, b) => a + b.rows.length, 0);
           if (r.affectedRows !== undefined && !r.resultSets.length) msg.affectedRows = r.affectedRows;
+          if (r.warningCount && this.driver.warnings) {
+            const n = `${r.warningCount} warning${r.warningCount === 1 ? '' : 's'}`;
+            // Asking for the warnings changes ROW_COUNT(): leave them when the script wants that number.
+            if (/\bROW_COUNT\s*\(/i.test(script)) msg.warnings = [`${n}: run SHOW WARNINGS right after this statement to read them`];
+            else {
+              const list = await this.driver.warnings(tabId).catch(() => [] as string[]);
+              msg.warnings = [...list.slice(0, 20), ...(r.warningCount > 20 || !list.length ? [`${n} in total`] : [])];
+            }
+          }
           if (applied && r.resultSets.some((rs) => rs.rows.length >= selectLimit)) {
             msg.note = `Result capped at ${selectLimit} rows (auto-limit). Add your own LIMIT/TOP or change it in Settings.`;
           }
@@ -242,17 +251,19 @@ export class DbSession {
     return previewStatements(this.config.type, changes);
   }
 
-  /** Saves grid edits in one transaction on a separate connection of the tab. */
-  async saveChanges(tabId: string, changes: ChangeSet): Promise<number> {
+  /** Saves grid edits in one transaction on a separate connection of the tab. stopOnWarning: see applyStatements. */
+  async saveChanges(tabId: string, changes: ChangeSet, stopOnWarning: boolean): Promise<SaveResult> {
     if (this.readOnly) throw new AppFailure('readonly-blocked', 'Read-only mode is on: changes cannot be saved. Turn off Read-only first.');
     const statements = buildStatements(this.config.type, changes);
-    if (!statements.length) return 0;
+    if (!statements.length) return { rows: 0, inserted: 0, newKeys: [], notes: [] };
     const preview = previewStatements(this.config.type, changes).join('\n');
     const t0 = Date.now();
     try {
-      const n = await this.driver.applyStatements(tabId + ':edit', statements);
-      this.log(preview, Date.now() - t0, n, undefined, 'user');
-      return n;
+      const r = await this.driver.applyStatements(tabId + ':edit', statements, stopOnWarning);
+      this.log(preview, Date.now() - t0, r.rows, undefined, 'user');
+      const inserted = changes.inserts.length;
+      const newKeys = newRowKeys(changes, inserted ? r.insertIds.slice(-inserted) : []).filter((k): k is RowValues => !!k);
+      return { rows: r.rows, inserted, newKeys, showSql: newKeys.length ? selectByKeys(this.config.type, changes.edit, newKeys) : undefined, notes: r.notes };
     } catch (e) {
       this.log(preview, Date.now() - t0, undefined, toAppError(e).message, 'user');
       throw e;

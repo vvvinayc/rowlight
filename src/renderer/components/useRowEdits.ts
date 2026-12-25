@@ -4,6 +4,7 @@
 
 import { useCallback, useRef, useState } from 'react';
 import type { ChangeSet, ResultSet, RowValues } from '../../shared/types';
+import { enumMatch, shortList } from '../../shared/columnRules';
 
 export interface GridEditApi {
   isEditableCol(c: number): boolean;
@@ -11,6 +12,10 @@ export interface GridEditApi {
   isDirty(r: number, c: number): boolean;
   rowState(r: number): 'deleted' | 'inserted' | undefined;
   setCell(r: number, c: number, v: unknown): void;
+  /** The values an ENUM column allows (undefined: any other column, or the check is switched off). */
+  enumOf(c: number): { values: string[]; nullable: boolean } | undefined;
+  /** What is wrong with a changed cell, before saving. */
+  problemAt(r: number, c: number): string | undefined;
   toggleDelete(rows: number[]): void;
   /** Adds an empty row right below row `after` (at the end when left out). Returns the new row's index. */
   addRow(after?: number): number;
@@ -30,6 +35,10 @@ export interface PendingItem {
   kind: 'update' | 'insert' | 'delete';
   row: number;
   label: string;
+  /** Which row this is, in a few words (error messages). */
+  short: string;
+  /** Likely or certain trouble when saving. stop: do not even try. */
+  problems: { col: number; text: string; stop?: boolean }[];
 }
 
 interface InsertedRow {
@@ -37,6 +46,8 @@ interface InsertedRow {
   touched: Set<number>;
   /** Shown right below this database row (-1: at the end). */
   after: number;
+  /** Binary columns that had a value in the copied row; the grid does not have the bytes. */
+  notCopied?: number[];
 }
 
 const fmt = (v: unknown) => (v === null || v === undefined ? 'NULL' : typeof v === 'number' ? String(v) : `'${String(v)}'`);
@@ -51,24 +62,24 @@ const EMPTY: RowEditState = { edits: new Map(), deleted: new Set(), inserted: []
 
 export type RowEdits = ReturnType<typeof rowEdits>;
 
-/** Pending edits of every result of a tab. The returned function gives the edits of one result. */
-export function useResultEdits(): (rs: ResultSet) => RowEdits {
+/** Pending edits of every result of a tab. checks: look for values the database will not take (Settings). The returned function gives the edits of one result. */
+export function useResultEdits(checks: boolean): (rs: ResultSet) => RowEdits {
   const [states] = useState<WeakMap<ResultSet, RowEditState>>(() => new WeakMap());
   const [version, bump] = useState(0);
   // Same rows and same edits: the same object again, so the grid does not recompute on every render.
-  const cache = useRef(new WeakMap<ResultSet, { base: unknown[][]; state: RowEditState; value: RowEdits }>());
+  const cache = useRef(new WeakMap<ResultSet, { base: unknown[][]; state: RowEditState; checks: boolean; value: RowEdits }>());
   return useCallback((rs: ResultSet) => {
     const state = states.get(rs) ?? EMPTY;
     const hit = cache.current.get(rs);
-    if (hit && hit.base === rs.rows && hit.state === state) return hit.value;
-    const value = rowEdits(rs, state, (fn) => { states.set(rs, fn(states.get(rs) ?? EMPTY)); bump((x) => x + 1); });
-    cache.current.set(rs, { base: rs.rows, state, value });
+    if (hit && hit.base === rs.rows && hit.state === state && hit.checks === checks) return hit.value;
+    const value = rowEdits(rs, state, (fn) => { states.set(rs, fn(states.get(rs) ?? EMPTY)); bump((x) => x + 1); }, checks);
+    cache.current.set(rs, { base: rs.rows, state, checks, value });
     return value;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [states, version]);
+  }, [states, version, checks]);
 }
 
-export function rowEdits(rs: Pick<ResultSet, 'rows' | 'edit'>, state: RowEditState, update: (fn: (s: RowEditState) => RowEditState) => void) {
+export function rowEdits(rs: Pick<ResultSet, 'rows' | 'edit'>, state: RowEditState, update: (fn: (s: RowEditState) => RowEditState) => void, checks = true) {
   const { rows: baseRows, edit } = rs;
   const { edits, deleted, inserted } = state;
   const n = baseRows.length;
@@ -93,6 +104,49 @@ export function rowEdits(rs: Pick<ResultSet, 'rows' | 'edit'>, state: RowEditSta
     if (list) list.push(n + i); else placed.set(k, [n + i]);
   });
 
+  const rule = (c: number) => { const col = edit?.columnMap[c]; return col ? edit!.rules?.[col] : undefined; };
+  const colName = (c: number) => edit!.columnMap[c]!;
+
+  /** What the database will refuse, or store differently, as far as the column types tell. */
+  const problems = new Map<number, PendingItem['problems']>();
+  if (edit && checks && (edits.size || inserted.length)) {
+    const add = (r: number, p: PendingItem['problems'][number]) => { const l = problems.get(r); if (l) l.push(p); else problems.set(r, [p]); };
+    const checkCell = (r: number, c: number, v: unknown) => {
+      const list = rule(c)?.enum;
+      if (list && v !== null && v !== undefined && enumMatch(list, v) === undefined) {
+        add(r, { col: c, stop: true, text: `${colName(c)} cannot be '${String(v).slice(0, 40)}'. Allowed: ${shortList(list)}` });
+      }
+    };
+    for (const [r, cells] of edits) {
+      if (deleted.has(r)) continue;
+      for (const [c, v] of cells) {
+        checkCell(r, c, v);
+        if (v === null && rule(c)?.notNull) add(r, { col: c, text: `${colName(c)} cannot be NULL` });
+      }
+    }
+    // Values that must be different in every row: a copied row still has the old one.
+    const unique = inserted.length ? edit.columnMap.flatMap((col, c) => (col && (rule(c)?.unique || (edit.keyColumns.length === 1 && edit.keyColumns[0] === col)) ? [c] : [])) : [];
+    const taken = new Map(unique.map((c) => {
+      const count = new Map<string, number>();
+      const put = (v: unknown) => { if (v !== null && v !== undefined) count.set(String(v), (count.get(String(v)) ?? 0) + 1); };
+      baseRows.forEach((row, r) => { if (!deleted.has(r)) put(edits.get(r)?.has(c) ? edits.get(r)!.get(c) : row[c]); });
+      for (const row of inserted) put(row.values[c]);
+      return [c, count] as const;
+    }));
+    inserted.forEach((row, i) => {
+      const r = n + i;
+      for (const c of row.touched) checkCell(r, c, row.values[c]);
+      for (const c of unique) {
+        const v = row.values[c];
+        if (v !== null && v !== undefined && taken.get(c)!.get(String(v))! > 1) add(r, { col: c, text: `${colName(c)} must be unique, and '${String(v).slice(0, 40)}' is already in another row` });
+      }
+      edit.columnMap.forEach((col, c) => {
+        if (col && rule(c)?.needsValue && (row.values[c] === null || row.values[c] === undefined)) add(r, { col: c, text: `${col} needs a value` });
+      });
+      for (const c of row.notCopied ?? []) if (!row.touched.has(c)) add(r, { col: c, text: `${colName(c)} holds binary data and was not copied` });
+    });
+  }
+
   /** Puts new rows right below row `after` (a database row or a new row). Returns the first new row's index. */
   function place(newRows: InsertedRow[], after?: number): number {
     if (after !== undefined && after >= n && inserted[after - n]) {
@@ -116,6 +170,8 @@ export function rowEdits(rs: Pick<ResultSet, 'rows' | 'edit'>, state: RowEditSta
       isEditableCol: (c) => edit.columnMap[c] != null,
       value: (r, c) => (r < n ? (edits.get(r)?.has(c) ? edits.get(r)!.get(c) : baseRows[r]?.[c]) : inserted[r - n]?.values[c]),
       isDirty: (r, c) => (r < n ? !!edits.get(r)?.has(c) : !!inserted[r - n]?.touched.has(c)),
+      enumOf: (c) => { const x = rule(c); return checks && x?.enum ? { values: x.enum, nullable: !x.notNull } : undefined; },
+      problemAt: (r, c) => problems.get(r)?.find((p) => p.col === c)?.text,
       rowState: (r) => (r >= n ? 'inserted' : deleted.has(r) ? 'deleted' : undefined),
       setCell: (r, c, v) => {
         if (edit.columnMap[c] == null) return;
@@ -151,8 +207,11 @@ export function rowEdits(rs: Pick<ResultSet, 'rows' | 'edit'>, state: RowEditSta
       },
       addRow: (after) => place([{ values: edit.columnMap.map(() => null), touched: new Set(), after: -1 }], after),
       duplicateRows: (rs, after) => {
-        const copyCols = edit.columnMap.map((col, c) => (col && !keys.has(col) ? c : -1)).filter((c) => c >= 0);
-        const copies = rs.map((r) => ({
+        const others = edit.columnMap.map((col, c) => (col && !keys.has(col) ? c : -1)).filter((c) => c >= 0);
+        // Binary columns show as shortened hex text: writing that text back would not be a copy.
+        const copyCols = others.filter((c) => !rule(c)?.binary);
+        const copies = rs.map((r): InsertedRow => ({
+          notCopied: r >= n ? inserted[r - n]?.notCopied : others.filter((c) => rule(c)?.binary && cur(r, c) != null),
           values: edit.columnMap.map((_, c) => (copyCols.includes(c) ? cur(r, c) ?? null : null)),
           touched: new Set(copyCols),
           after: -1,
@@ -190,15 +249,16 @@ export function rowEdits(rs: Pick<ResultSet, 'rows' | 'edit'>, state: RowEditSta
     if (!edit) return [];
     const out: PendingItem[] = [];
     const keyText = (r: number) => edit.keyColumns.map((k) => `${k}=${fmt(baseRows[r]?.[edit.columnMap.indexOf(k)])}`).join(', ');
-    for (const r of [...deleted].sort((a, b) => a - b)) out.push({ kind: 'delete', row: r, label: `Delete row ${keyText(r)}` });
+    for (const r of [...deleted].sort((a, b) => a - b)) out.push({ kind: 'delete', row: r, label: `Delete row ${keyText(r)}`, short: `Delete ${keyText(r)}`, problems: [] });
     for (const [r, cells] of [...edits].sort((a, b) => a[0] - b[0])) {
       if (deleted.has(r)) continue;
       const parts = [...cells].map(([c, v]) => `${edit.columnMap[c]}: ${fmt(baseRows[r]?.[c])} → ${fmt(v)}`);
-      out.push({ kind: 'update', row: r, label: `Update ${keyText(r)} · ${parts.join(' · ')}` });
+      out.push({ kind: 'update', row: r, label: `Update ${keyText(r)} · ${parts.join(' · ')}`, short: `Row ${keyText(r)}`, problems: problems.get(r) ?? [] });
     }
     inserted.forEach((row, i) => {
       const parts = [...row.touched].map((c) => `${edit.columnMap[c]}=${fmt(row.values[c])}`);
-      out.push({ kind: 'insert', row: n + i, label: `Insert new row ${parts.length ? parts.join(', ') : '(all defaults)'}` });
+      const no = inserted.length > 1 ? ` ${i + 1}` : '';
+      out.push({ kind: 'insert', row: n + i, short: `New row${no}`, problems: problems.get(n + i) ?? [], label: `Insert new row${no && no + ':'} ${parts.length ? parts.join(', ') : '(all defaults)'}` });
     });
     return out;
   })();

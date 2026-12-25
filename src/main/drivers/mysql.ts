@@ -4,8 +4,19 @@
 
 import mysql from 'mysql2/promise';
 import type { ColumnInfo, TableDetails, TableInfo } from '../../shared/types';
-import { AppFailure, classifyDbError } from '../errors';
-import { AI_TAB_PREFIX, normalizeRows, type ConnectParams, type Driver, type ExecOutput } from './driver';
+import { AppFailure, atStatement, classifyDbError } from '../errors';
+import { isGenerated } from '../../shared/columnRules';
+import { AI_TAB_PREFIX, normalizeRows, type ApplyResult, type ConnectParams, type Driver, type ExecOutput, type ParamStatement } from './driver';
+
+/** Warnings that say nothing about the stored values (deprecated syntax and the like). */
+const HARMLESS = new Set([1287, 1681, 3090, 3719, 3778]);
+
+interface Warning { level: string; code: number; text: string }
+
+async function readWarnings(conn: mysql.Connection): Promise<Warning[]> {
+  const [rows] = await conn.query({ sql: 'SHOW WARNINGS', rowsAsArray: true });
+  return (rows as unknown[][]).map((r) => ({ level: String(r[0]), code: Number(r[1]), text: String(r[2]) }));
+}
 
 interface TabConn {
   conn: mysql.Connection;
@@ -99,9 +110,10 @@ export async function createMysqlDriver(p: ConnectParams, where: string): Promis
     },
     async listColumns(db, table) {
       const rows = await meta(
-        'SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY FROM information_schema.COLUMNS ' +
+        'SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA FROM information_schema.COLUMNS ' +
         'WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', [db, table]);
-      return rows.map((r): ColumnInfo => ({ name: String(r[0]), type: String(r[1]), nullable: r[2] === 'YES', key: String(r[3] ?? '') }));
+      return rows.map((r): ColumnInfo => ({ name: String(r[0]), type: String(r[1]), nullable: r[2] === 'YES', key: String(r[3] ?? ''),
+        auto: /auto_increment/i.test(String(r[5] ?? '')), hasDefault: r[4] != null || /DEFAULT_GENERATED/i.test(String(r[5] ?? '')), generated: isGenerated(String(r[5] ?? '')) }));
     },
     async tableDetails(db, table): Promise<TableDetails> {
       const s = (v: unknown) => (v === null || v === undefined ? '' : String(v));
@@ -165,13 +177,19 @@ export async function createMysqlDriver(p: ConnectParams, where: string): Promis
       if (!threadId) return;
       await pool.query(`KILL QUERY ${Number(threadId)}`).catch(() => {});
     },
-    async applyStatements(tabId, statements) {
+    async warnings(tabId) {
+      const t = await tabConn(tabId);
+      return (await readWarnings(t.conn)).map((w) => w.text);
+    },
+    async applyStatements(tabId, statements, stopOnWarning) {
       const t = await tabConn(tabId);
       if (readOnly || tabId.startsWith(AI_TAB_PREFIX)) throw new AppFailure('readonly-blocked', 'Read-only mode: changes cannot be saved.');
-      let total = 0;
+      const out: ApplyResult = { rows: 0, insertIds: [], notes: [] };
+      let at: ParamStatement | undefined;
       try {
         await t.conn.beginTransaction();
         for (const st of statements) {
+          at = st;
           const [r] = await t.conn.query(st.sql, st.params);
           const n = (r as any).affectedRows ?? 0;
           if (st.expectOne && n !== 1) {
@@ -179,13 +197,30 @@ export async function createMysqlDriver(p: ConnectParams, where: string): Promis
               `Expected to change 1 row but ${n} rows matched. The row was changed or deleted by someone else, ` +
               'or the key is not unique. Nothing was saved.', st.sql);
           }
-          total += n;
+          out.rows += n;
+          out.insertIds.push((r as any).insertId || undefined);
+          if (stopOnWarning && (r as any).warningStatus) {
+            const list = (await readWarnings(t.conn)).filter((w) => !HARMLESS.has(w.code));
+            const text = (l: Warning[]) => [...new Set(l.map((w) => w.text.replace(/ at row \d+$/, '')))].slice(0, 5).join('; ');
+            // Without strict mode MySQL only warns, and stores a blank, a cut text or the nearest number.
+            const wrong = list.filter((w) => w.level !== 'Note');
+            if (wrong.length) throw new AppFailure('save-warning', text(wrong), st.sql);
+            if (list.length) out.notes.push(text(list));
+          }
         }
+        at = undefined;
         await t.conn.commit();
-        return total;
+        return out;
       } catch (e) {
-        await t.conn.rollback().catch(() => { t.dead = true; });
-        throw classifyDbError(e, where);
+        const failure = atStatement(classifyDbError(e, where), at?.label);
+        let undone = true;
+        try {
+          const [r] = await t.conn.query('ROLLBACK');
+          // 1196: a table without transactions (MyISAM) keeps what was written before the failure.
+          if ((r as any)?.warningStatus) undone = !(await readWarnings(t.conn)).some((w) => w.code === 1196);
+        } catch { t.dead = true; }
+        if (!undone) throw new AppFailure('save-partial', failure.message, failure.detail);
+        throw failure;
       }
     },
     async currentDatabase(tabId) {
@@ -238,7 +273,7 @@ function toOutput(rows: any, fields: any): ExecOutput {
   if (Array.isArray(rows)) {
     return { resultSets: [{ columns: (fields ?? []).map((f: any) => f.name), rows: normalizeRows(rows), sources: (fields ?? []).map(sourceOf) }] };
   }
-  return { resultSets: [], affectedRows: rows?.affectedRows };
+  return { resultSets: [], affectedRows: rows?.affectedRows, warningCount: rows?.warningStatus };
 }
 
 /** mysql2 field metadata tells us the real table/column behind each result column. */

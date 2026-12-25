@@ -78,6 +78,8 @@ export interface Settings {
   tabGroups?: boolean;
   /** Copied cells paste as a table with borders (Excel, Teams). Default on. */
   copyTable?: boolean;
+  /** Keep the SQL of closed tabs, so Ctrl+Shift+T brings them back. Default on. */
+  keepClosedTabs?: boolean;
   /** Offline editor helpers; each can be switched off (Settings → Smart features). Missing = on. */
   smart?: Partial<SmartSettings>;
 }
@@ -103,6 +105,8 @@ export interface SmartSettings {
   fixStar: boolean;
   params: boolean;
   pasteList: boolean;
+  /** Grid edits: ENUM list, checks before Save, and MySQL warnings undo a save. */
+  saveChecks: boolean;
 }
 
 export type UpdateMode = 'auto' | 'notify' | 'off';
@@ -127,6 +131,10 @@ export type ErrorKind =
   | 'db-unknown-database'
   | 'db-error'
   | 'readonly-blocked'
+  /** MySQL would have stored other values than the ones typed; the save was undone. */
+  | 'save-warning'
+  /** A save failed, but the table (e.g. MyISAM) could not undo the rows before it. */
+  | 'save-partial'
   | 'cancelled'
   | 'not-connected'
   | 'unknown';
@@ -144,6 +152,21 @@ export interface ColumnInfo {
   type: string;
   nullable: boolean;
   key?: string;
+  /** Filled by the database (AUTO_INCREMENT) / has a default. Only when the driver reports it (MySQL). */
+  auto?: boolean;
+  hasDefault?: boolean;
+  /** Computed by the database: cannot be written. */
+  generated?: boolean;
+}
+
+/** What the grid checks before a save (see columnRules.ts). */
+export interface EditColumn {
+  enum?: string[];
+  notNull?: boolean;
+  unique?: boolean;
+  /** NOT NULL, no default and not filled by the database. */
+  needsValue?: boolean;
+  binary?: boolean;
 }
 
 export interface TableInfo {
@@ -180,6 +203,8 @@ export interface EditInfo {
   columnMap: (string | null)[];
   /** Primary key column names (table columns). */
   keyColumns: string[];
+  /** Rules per table column; only columns that have any. */
+  rules?: Record<string, EditColumn>;
 }
 
 export type RowValues = Record<string, unknown>;
@@ -190,6 +215,18 @@ export interface ChangeSet {
   updates: { key: RowValues; set: RowValues }[];
   inserts: RowValues[];
   deletes: { key: RowValues }[];
+}
+
+/** What a grid save did. */
+export interface SaveResult {
+  rows: number;
+  /** New rows inserted, and the keys of those whose key is known (MySQL). */
+  inserted: number;
+  newKeys: RowValues[];
+  /** SELECT for exactly those rows. */
+  showSql?: string;
+  /** Harmless remarks of MySQL, e.g. a rounded amount. */
+  notes: string[];
 }
 
 export interface McpShareInfo {
@@ -220,6 +257,8 @@ export interface StatementMessage {
   affectedRows?: number;
   error?: AppError;
   note?: string;
+  /** MySQL's warnings about a write, e.g. a value that was cut. */
+  warnings?: string[];
 }
 
 export interface QueryRunResult {

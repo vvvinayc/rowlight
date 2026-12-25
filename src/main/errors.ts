@@ -75,6 +75,11 @@ export function classifyDbError(err: any, where: string): AppFailure {
   return new AppFailure('db-error', msg, code);
 }
 
+/** "New row 2 of 3: Duplicate entry …": says which of several changes the database refused. */
+export function atStatement(e: AppFailure, label: string | undefined): AppFailure {
+  return label && (e.kind === 'db-error' || e.kind === 'save-warning') ? new AppFailure(e.kind, `${label}: ${e.message}`, e.detail) : e;
+}
+
 export function toAppError(err: any): AppError {
   if (err instanceof AppFailure) return { kind: err.kind, message: err.message, detail: err.detail };
   return { kind: 'unknown', message: String(err?.message ?? err) };

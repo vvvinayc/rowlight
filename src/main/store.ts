@@ -352,6 +352,7 @@ export function getSettings(): Settings {
     autoUpdate: s.autoUpdate === 'notify' || s.autoUpdate === 'off' ? s.autoUpdate : 'auto',
     tabGroups: s.tabGroups !== false,
     copyTable: s.copyTable !== false,
+    keepClosedTabs: s.keepClosedTabs !== false,
     smart: cleanSmart(s.smart),
   };
 }
@@ -375,6 +376,7 @@ export function saveSettings(s: Partial<Settings>): Settings {
     autoUpdate: s.autoUpdate === 'auto' || s.autoUpdate === 'notify' || s.autoUpdate === 'off' ? s.autoUpdate : cur.autoUpdate,
     tabGroups: s.tabGroups === undefined ? cur.tabGroups : s.tabGroups !== false,
     copyTable: s.copyTable === undefined ? cur.copyTable : s.copyTable !== false,
+    keepClosedTabs: s.keepClosedTabs === undefined ? cur.keepClosedTabs : s.keepClosedTabs !== false,
     smart: s.smart === undefined ? cur.smart : cleanSmart(s.smart),
   };
   writeJson(settingsFile(), clean);

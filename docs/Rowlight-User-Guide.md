@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.17.10. Rowlight is a SQL client for Windows, Mac and Linux for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.17.11. Rowlight is a SQL client for Windows, Mac and Linux for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -81,6 +81,16 @@ Download the file for your computer from the GitHub release page. The Mac and Li
 ### Import and export
 **Export** writes your connections to a file to share with a colleague (passwords are not included). **Import** shows a preview first; imported connections are read-only unless the file says otherwise.
 
+### Move to a new laptop
+**☰ Menu → Move to a new laptop…** puts everything in one file: connections, SSH profiles, saved queries, open tabs and settings. The query history is not in it.
+
+1. **On the old one:** *Export…* and save the file.
+   - Tick **Include saved passwords** and choose a passphrase (at least 8 characters): the passwords come along and the whole file is encrypted. Without the passphrase nobody can open it.
+   - Without it the file has no passwords, but it is **plain text**: anyone who has it can read the SQL of your tabs and saved queries.
+2. **On the new one:** install Rowlight, click **Import from my old laptop…** on the welcome screen (or the same menu) and choose the file. You see what is in it before anything is added. What is there already is not added twice.
+
+SSH key files are not in the file: copy them yourself and check their path in the SSH profile.
+
 ### Connect and disconnect
 **Connect** on a connection opens a query tab. **⏏** disconnects. **⟳** reloads the table list after schema changes. **✎** edits, **🗑** deletes (with its history). **✦** shares the connection with Claude, or stops sharing. The buttons show under the connection you clicked; right-click any connection for the same actions. Long names are shown in full, and hovering shows the name, folder, user and host.
 
@@ -130,6 +140,7 @@ Expand a connection to see databases → tables → columns. Click a table to op
   Change it under **✎ Edit → Colour**.
 - **☰ / Ctrl+B** hides or shows the connections panel for more space.
 - Open tabs and their text are restored when you start Rowlight again.
+- **Closed a tab by mistake?** **Ctrl+Shift+T** (or ☰ Menu → *Reopen closed tab*) brings it back with its text, at its old place. Press again for the one before it. The last 20 closed tabs are kept, also after a restart. **Settings → Keep closed tabs for a while** switches this off and deletes the kept ones.
 
 ## 4. Writing queries
 
@@ -178,6 +189,7 @@ Suggestions work offline (no AI) and appear as you type, or with **Ctrl+Space**.
   - It is a copy from that moment: view only, without changes you have not saved. You can still filter, sort, pivot, copy and export it.
   - Pinned results are kept in memory only: they are gone when you close the query tab or Rowlight.
 - **Messages** shows each statement's time, row count and errors. After `UPDATE` / `DELETE` / `INSERT` it shows what changed (`UPDATE financialForms.x ap · 29 rows affected`), the whole statement from its first line, and **Copy SQL**. The results header says *29 rows affected* instead of *0 rows*.
+  - When MySQL stored something else than you wrote (a blank, a cut text), its **warnings** show there with ⚠, and the status bar says so.
 - **DB list** in the toolbar switches the database of the tab.
 - **History** (top bar): every query you ran on this connection, searchable; click to insert it.
 
@@ -289,6 +301,13 @@ Results from one table with a primary key are editable when the connection is **
   - text with several lines from elsewhere asks: **All in this cell** or **One line per row**;
   - cells that can't be edited are skipped, and the status bar says how many.
 - **+ Row** adds an empty row right below the selected row, **− Delete row** marks rows for deletion, **⧉ Duplicate** copies the selected rows as new rows right below them (primary key left empty). New rows stay below their row when you sort or filter.
+  - Columns the database computes itself, and binary columns, are not copied.
+  - A cell with an **orange frame** will probably be refused, e.g. a copied number that must be unique. The reason is in the pending-changes panel.
+- **ENUM columns** open a list of the allowed values: type a few letters to filter, **↑ ↓** and **Enter** to choose. Other values are refused, also when pasted.
+- **New rows not in the result?** When your query's `WHERE` or row limit leaves out rows you just saved, a green bar says so; **Show the new rows** opens them in a new tab (MySQL).
+- **When a save fails** nothing is changed, your edits stay, and the message names the row (`New row 2 of 3: Duplicate entry …`).
+- **MySQL without strict mode** stores a blank, a cut text or the nearest number instead of refusing a wrong value. Rowlight then undoes the save and tells you; **Save anyway** accepts it. Tables without transactions (MyISAM) cannot undo; the message says so.
+- **Settings → Smart features → Check grid changes when saving** switches these checks off.
 - The pending-changes panel has **Show SQL** and **Copy SQL** (copies the INSERT / UPDATE / DELETE statements; nothing is run).
 - **Several queries at once:** every result from one table with a primary key is editable, each with its own **Save**. A result that joins tables stays *View only*, and the toolbar says why.
 - Changes are only written when you click **Save** (one transaction per result). Only the SELECT behind that result is run again to refresh it, never the rest of the script.
@@ -321,9 +340,10 @@ Run the same query on two connections and see the differences.
 | What | How it is stored |
 |---|---|
 | Passwords | Encrypted with Windows DPAPI (tied to your Windows login), the Mac Keychain or the Linux keyring; never shown to the window |
-| Query history, open tab text, saved queries, `:param` values | Encrypted the same way (`history\*.dat`, `private.dat`) |
+| Query history, open and closed tab text, saved queries, `:param` values | Encrypted the same way (`history\*.dat`, `private.dat`) |
 | Connections (without passwords), settings | Plain files in `%APPDATA%\Rowlight` |
 | CSV / Excel exports | Plain files where you choose |
+| *Move to a new laptop* file | Where you choose: encrypted with your passphrase, or plain text without passwords |
 
 - The SSH host key of each bastion is checked on every connect (protects against man-in-the-middle).
 - The app window is sandboxed with a strict content-security policy, so a value in a result can't run code.
@@ -346,6 +366,7 @@ Run the same query on two connections and see the differences.
 - **Auto-LIMIT** for SELECTs (0 = off): the same value as **Rows ▾** in the query toolbar.
 - **Connections above the tabs** (on by default).
 - **Copy cells as a table with borders** (on by default).
+- **Keep closed tabs for a while** (on by default).
 - **Updates:** automatic or manual, **Check for updates now**.
 - **Smart features** (each can be switched off; **All off** switches all of them off):
   - clause-aware suggestions;
@@ -358,7 +379,8 @@ Run the same query on two connections and see the differences.
   - Ctrl+Enter runs the statement under the cursor;
   - `*` after columns means `alias.*`;
   - ask for `:name` values;
-  - pasted list → IN list.
+  - pasted list → IN list;
+  - check grid changes when saving.
 - **Theme:** System / Light / Dark (top bar). **Zoom:** A− / A+ or Ctrl+= / Ctrl+− / Ctrl+0.
 
 ## 18. Keyboard shortcuts
@@ -370,6 +392,7 @@ The most used ones. **F1** shows all of them, with a search box.
 | Ctrl+Enter | Run the statement under the cursor (or the selection) |
 | Ctrl+Shift+Enter | Run the whole script |
 | Ctrl+E / Ctrl+W | New tab / close tab |
+| Ctrl+Shift+T | Bring back the closed tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab of this connection |
 | Ctrl+Alt+→ / Ctrl+Alt+← | Next / previous connection |
 | Ctrl+P | Saved queries |

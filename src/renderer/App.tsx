@@ -11,6 +11,10 @@ import { Sidebar } from './components/Sidebar';
 import { TabBar } from './components/TabBar';
 import { copyText, setCopySettings } from './clipboard';
 import { ClaudeUsageDialog } from './components/ClaudeUsageDialog';
+import { addClosed, forConnections, readClosed, type ClosedTab } from '../shared/closedTabs';
+import { tabsToOpen, type MoveData } from '../shared/moveFile';
+import { importSaved, listSaved } from './savedQueries';
+import { MoveDialog } from './components/MoveDialog';
 import { nextConnectionTab, nextTab, tabAfterClose } from '../shared/tabGroups';
 import { ConnectionDialog } from './components/ConnectionDialog';
 import { QueryTab, type EditorHandle, type TabState } from './components/QueryTab';
@@ -42,6 +46,7 @@ const ERROR_TITLES: Record<string, string> = {
 };
 
 const TABS_KEY = 'app.openTabs';
+const CLOSED_KEY = 'app.closedTabs';
 interface PersistedTabs {
   active: string | null;
   tabs: { id: string; connId: string; title: string; filePath?: string; sql: string; savedSql?: string; named?: 'user' | 'auto'; savedId?: string }[];
@@ -91,6 +96,7 @@ export function App() {
   const [showClaude, setShowClaude] = useState(false);
   const [historyAi, setHistoryAi] = useState(false); // History: only what Claude ran
   const [showExport, setShowExport] = useState(false);
+  const [showMove, setShowMove] = useState(false);
   const [details, setDetails] = useState<{ connId: string; db: string; table: string } | null>(null);
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
   const editors = useRef(new Map<string, EditorHandle>());
@@ -244,10 +250,71 @@ export function App() {
     setTimeout(persistTabs, 0);
   }
 
+  // Closed tabs (encrypted on this PC, like the open ones), the last one at the end.
+  const [closedTabs, setClosedTabs] = useState<ClosedTab[]>(() => readClosed(getPrivate(CLOSED_KEY)));
+  const storeClosed = (list: ClosedTab[]) => { setClosedTabs(list); setPrivate(CLOSED_KEY, list.length ? JSON.stringify(list) : null); };
+  function rememberClosed(list: TabState[]) {
+    if (settings.keepClosedTabs === false) return;
+    storeClosed(addClosed(closedTabs, list.map((t) => ({
+      connId: t.connId, title: t.title, sql: editors.current.get(t.id)?.getText() ?? texts.current.get(t.id) ?? t.initialSql,
+      filePath: t.filePath, savedSql: t.filePath ? savedTexts.current.get(t.id) : undefined, named: t.named, savedId: t.savedId,
+      index: tabs.findIndex((x) => x.id === t.id),
+    }))));
+  }
+  /** Ctrl+Shift+T: the tab closed last, at its old place. */
+  function reopenTab() {
+    const list = forConnections(closedTabs, connections.map((c) => c.id));
+    const t = list[list.length - 1];
+    if (!t) { setStatus(settings.keepClosedTabs === false ? 'Closed tabs are not kept (Settings → Keep closed tabs for a while)' : 'No closed tab to bring back'); return; }
+    const id = newTabId();
+    texts.current.set(id, t.sql);
+    if (t.filePath && t.savedSql !== undefined) savedTexts.current.set(id, t.savedSql);
+    setTabs((cur) => { const at = Math.max(0, Math.min(t.index, cur.length)); return [...cur.slice(0, at), { id, connId: t.connId, title: t.title, initialSql: t.sql, filePath: t.filePath, named: t.named, savedId: t.savedId }, ...cur.slice(at)]; });
+    if (t.filePath && t.sql !== t.savedSql) setDirty((d) => ({ ...d, [id]: true }));
+    setActiveTabId(id);
+    setActiveConnId(t.connId);
+    storeClosed(list.slice(0, -1));
+    setStatus(`Reopened “${t.title}”${list.length > 1 ? ` (${list.length - 1} more: Ctrl+Shift+T)` : ''}`);
+  }
+
+  /** What "Move to a new laptop" takes from the window. */
+  function collectMove(): MoveData {
+    const { zoomLevel: _z, ...rest } = settings;
+    return {
+      saved: listSaved().map(({ id: _i, ...q }) => q),
+      tabs: tabsRef.current.map((t) => ({ connId: t.connId, title: t.title, named: t.named, sql: editors.current.get(t.id)?.getText() ?? texts.current.get(t.id) ?? t.initialSql })).filter((t) => t.sql.trim()),
+      settings: rest,
+      theme,
+    };
+  }
+  async function applyMoved(data: MoveData, idMap: Record<string, string>, useSettings: boolean): Promise<string> {
+    restored.current = true; // the first connections arrive now: nothing to restore over the tabs added below
+    await reloadProfiles().catch(() => {});
+    await reloadConnections();
+    const saved = importSaved(data.saved, 'both');
+    const open = tabsRef.current.map((t) => ({ connId: t.connId, sql: editors.current.get(t.id)?.getText() ?? texts.current.get(t.id) ?? t.initialSql }));
+    const added = tabsToOpen(data.tabs, idMap, open).map((t): TabState => ({ id: newTabId(), connId: t.connId, title: t.title, initialSql: t.sql, named: t.named }));
+    for (const t of added) texts.current.set(t.id, t.initialSql);
+    if (added.length) {
+      setTabs((cur) => [...cur, ...added]);
+      if (!activeIdRef.current) setActiveTabId(added[0].id);
+    }
+    if (useSettings) {
+      applySettings(await unwrap(api.settings.save({ ...settings, ...data.settings, zoomLevel: undefined })));
+      if (data.theme) changeTheme(data.theme);
+    }
+    return `${saved.added + saved.copies} saved quer${saved.added + saved.copies === 1 ? 'y' : 'ies'}, ${added.length} tab(s)${useSettings ? ', settings' : ''}`;
+  }
+  function applySettings(s: Settings) {
+    setSmartSettings(s); setCopySettings(s); invalidateUsage(); setSettings(s);
+    if (s.keepClosedTabs === false) storeClosed([]);
+  }
+
   function closeTab(id: string) {
     const tab = tabs.find((t) => t.id === id);
     if (!tab) return;
     if (dirty[id] && !window.confirm(`"${tab.title}" has unsaved changes. Close it anyway?`)) return;
+    rememberClosed([tab]);
     texts.current.delete(id);
     savedTexts.current.delete(id);
     api.query.closeTab(tab.connId, tab.id);
@@ -270,12 +337,13 @@ export function App() {
     const unsaved = own.filter((t) => dirty[t.id]).length;
     setConfirm({
       title: `Close ${own.length === 1 ? 'the tab' : `${own.length} tabs`} of “${connById(connId)?.name ?? ''}”?`,
-      text: 'Their SQL is not kept, unless you saved it (☆ Save, or a .sql file). Queries you ran stay in History.' +
+      text: (settings.keepClosedTabs === false ? 'Their SQL is not kept, unless you saved it (☆ Save, or a .sql file). Queries you ran stay in History.' : 'Ctrl+Shift+T brings them back, one by one (the last 20 closed tabs).') +
         (unsaved ? `\n\n⚠ ${unsaved} .sql file${unsaved === 1 ? ' has' : 's have'} unsaved changes.` : ''),
       danger: true,
       okText: 'Close',
       onOk: () => {
         setConfirm(null);
+        rememberClosed(own);
         for (const t of own) { texts.current.delete(t.id); savedTexts.current.delete(t.id); api.query.closeTab(t.connId, t.id); }
         const ids = new Set(own.map((t) => t.id));
         const rest = tabsRef.current.filter((t) => !ids.has(t.id));
@@ -293,10 +361,11 @@ export function App() {
   }
 
   // Global shortcuts (capture phase so they work while Monaco has focus).
-  const shortcuts = useRef<{ newTab(): void; closeTab(): void; open(): void; save(as: boolean): void; step(what: 'tab' | 'connection', dir: 1 | -1): void }>({ newTab: () => {}, closeTab: () => {}, open: () => {}, save: () => {}, step: () => {} });
+  const shortcuts = useRef<{ newTab(): void; closeTab(): void; reopen(): void; open(): void; save(as: boolean): void; step(what: 'tab' | 'connection', dir: 1 | -1): void }>({ newTab: () => {}, closeTab: () => {}, reopen: () => {}, open: () => {}, save: () => {}, step: () => {} });
   shortcuts.current = {
     newTab: () => openTab(currentConnId ?? null),
     closeTab: () => activeTabId && closeTab(activeTabId),
+    reopen: reopenTab,
     open: () => openFile(),
     save: (as: boolean) => saveFile(as),
     step: stepTab,
@@ -322,6 +391,7 @@ export function App() {
       if (k === 'b' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); setSidebarOpen((v) => !v); }
       if (k === 'e' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); shortcuts.current.newTab(); }
       if (k === 'w' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); shortcuts.current.closeTab(); }
+      if (k === 't' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); shortcuts.current.reopen(); }
       if (k === 'o' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); shortcuts.current.open(); }
       if (k === 's') { e.preventDefault(); e.stopPropagation(); shortcuts.current.save(e.shiftKey); }
     };
@@ -445,6 +515,7 @@ export function App() {
         setConfirm(null);
         await api.connections.delete(c.id);
         setTabs((t) => t.filter((x) => x.connId !== c.id));
+        storeClosed(closedTabs.filter((x) => x.connId !== c.id));
         setSessions((s) => { const n = { ...s }; delete n[c.id]; return n; });
         await reloadConnections();
       },
@@ -494,6 +565,7 @@ export function App() {
     { id: 'history', group: 'Query', label: 'History', icon: 'history', run: () => setShowHistory((v) => !v) },
     { id: 'newtab', group: 'Tabs', label: 'New query tab', keys: 'Ctrl+E', icon: 'add', run: () => openTab(currentConnId ?? null) },
     { id: 'closetab', group: 'Tabs', label: 'Close tab', keys: 'Ctrl+W', icon: 'close', disabled: noTab, run: () => activeTabId && closeTab(activeTabId) },
+    { id: 'reopentab', group: 'Tabs', label: 'Reopen closed tab', keys: 'Ctrl+Shift+T', disabled: !closedTabs.length, run: () => reopenTab() },
     { id: 'nexttab', group: 'Tabs', label: 'Next tab of this connection', keys: 'Ctrl+Tab', disabled: noTab, run: () => stepTab('tab', 1) },
     { id: 'prevtab', group: 'Tabs', label: 'Previous tab of this connection', keys: 'Ctrl+Shift+Tab', disabled: noTab, run: () => stepTab('tab', -1) },
     { id: 'nextconn', group: 'Tabs', label: 'Next connection', keys: 'Ctrl+Alt+→', disabled: noTab, run: () => stepTab('connection', 1) },
@@ -505,6 +577,7 @@ export function App() {
     { id: 'newconn', group: 'Connections', label: 'New connection', icon: 'plug', run: () => { setNewFolder(undefined); setEditing('new'); } },
     { id: 'import', group: 'Connections', label: 'Import connections…', icon: 'cloudDownload', run: () => importConnections() },
     { id: 'export', group: 'Connections', label: 'Export connections…', icon: 'export', run: () => setShowExport(true) },
+    { id: 'move', group: 'Connections', label: 'Move to a new laptop: export / import everything…', icon: 'export', run: () => setShowMove(true) },
     { id: 'ssh', group: 'Connections', label: 'SSH profiles', icon: 'server', run: () => setProfilesDialog({}) },
     { id: 'sidebar', group: 'View', label: 'Hide / show the connections panel', keys: 'Ctrl+B', icon: 'layout', run: () => setSidebarOpen((v) => !v) },
     ...([100, 200, 500, 1000, 5000, 0] as const).map((n): Command => ({ id: 'rows' + n, group: 'Rows', label: `Rows per SELECT: ${n ? n.toLocaleString() : 'All'}`, run: () => setRows(n) })),
@@ -522,6 +595,8 @@ export function App() {
     { label: 'Open .sql file…', hint: 'Ctrl+O', icon: 'goToFile', onClick: () => openFile() },
     { label: 'Save to .sql file', hint: 'Ctrl+S', icon: 'save', disabled: noTab, onClick: () => saveFile(false) },
     { label: 'Save as…', hint: 'Ctrl+Shift+S', disabled: noTab, onClick: () => saveFile(true) },
+    { label: 'Reopen closed tab', hint: 'Ctrl+Shift+T', disabled: !closedTabs.length, sep: true, onClick: () => reopenTab() },
+    { label: 'Move to a new laptop…', icon: 'export', onClick: () => setShowMove(true) },
     { label: 'SSH profiles', icon: 'server', sep: true, onClick: () => setProfilesDialog({}) },
     { label: 'Claude activity', icon: 'sparkle', onClick: () => setShowClaude(true) },
     { label: 'Settings', icon: 'gear', onClick: () => setShowSettings(true) },
@@ -610,6 +685,7 @@ export function App() {
                 <div className="welcome-actions">
                   <button className="primary" onClick={() => { setNewFolder(undefined); setEditing('new'); }}><Icon name="plug" /><span>New connection</span></button>
                   <button onClick={importConnections}><Icon name="cloudDownload" /><span>Import connections…</span></button>
+                  {!connections.length && <button onClick={() => setShowMove(true)}><Icon name="cloudDownload" /><span>Import from my old laptop…</span></button>}
                   <button onClick={() => setShowPalette(true)}><Icon name="search" /><span>All actions</span></button>
                   <button onClick={() => setShowShortcuts(true)}><Icon name="keyboard" /><span>Shortcuts &amp; how-to</span></button>
                 </div>
@@ -627,7 +703,7 @@ export function App() {
                   conn={conn}
                   session={sessions[t.connId]}
                   onNewTab={() => shortcuts.current.newTab()}
-                  onOpenSql={(sql) => openTab(t.connId, sql)}
+                  onOpenSql={(sql, run) => openTab(t.connId, sql, !!run)}
                   onToggleReadOnly={() => toggleReadOnly(t.connId)}
                   onRegister={(id, h) => (h ? editors.current.set(id, h) : editors.current.delete(id))}
                   onTextChange={onTextChange}
@@ -745,6 +821,10 @@ export function App() {
         <ExportDialog connections={connections} onCancel={() => setShowExport(false)}
           onDone={(msg) => { setShowExport(false); setStatus(msg); }} />
       )}
+      {showMove && (
+        <MoveDialog connectionCount={connections.length} collect={collectMove} onImported={applyMoved}
+          onDone={(msg) => { setShowMove(false); setStatus(msg); }} onClose={() => setShowMove(false)} />
+      )}
       {importPreview && (
         <ImportDialog preview={importPreview} onCancel={() => setImportPreview(null)}
           onDone={async (msg) => { setImportPreview(null); setStatus(msg); await reloadConnections(); }} />
@@ -762,7 +842,7 @@ export function App() {
       )}
       {showSettings && (
         <SettingsDialog settings={settings} theme={theme} onTheme={changeTheme} onCancel={() => setShowSettings(false)}
-          onSave={async (s) => { const saved = await unwrap(api.settings.save(s)); setSmartSettings(saved); setCopySettings(saved); invalidateUsage(); setSettings(saved); setShowSettings(false); }} />
+          onSave={async (s) => { applySettings(await unwrap(api.settings.save(s))); setShowSettings(false); }} />
       )}
       {confirm && <ConfirmDialog {...confirm} onCancel={() => setConfirm(null)} />}
       {alert && <ConfirmDialog title={alert.title} text={alert.text} okText="OK" alertOnly onOk={() => setAlert(null)} onCancel={() => setAlert(null)} />}

@@ -82,6 +82,7 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
   const [mode, setMode] = useState<UpdateMode>(settings.autoUpdate ?? 'auto');
   const [tabGroups, setTabGroups] = useState(settings.tabGroups !== false);
   const [copyTable, setCopyTable] = useState(settings.copyTable !== false);
+  const [keepClosed, setKeepClosed] = useState(settings.keepClosedTabs !== false);
   const [smartOn, setSmartOn] = useState<SmartSettings>(() => smartFrom(settings));
   const allOff = SMART_KEYS.every((k) => !smartOn[k]);
   const setAll = (v: boolean) => setSmartOn(Object.fromEntries(SMART_KEYS.map((k) => [k, v])) as unknown as SmartSettings);
@@ -99,7 +100,7 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
   }[upd.state];
   return (
     <div className="modal-backdrop">
-      <form className="modal" onSubmit={(e) => { e.preventDefault(); onSave({ selectLimit: Number(limit) || 0, autoUpdate: mode, tabGroups, copyTable, smart: smartOn }); }}>
+      <form className="modal" onSubmit={(e) => { e.preventDefault(); onSave({ selectLimit: Number(limit) || 0, autoUpdate: mode, tabGroups, copyTable, keepClosedTabs: keepClosed, smart: smartOn }); }}>
         <h3>Settings</h3>
         <div className="form">
           <label>Theme
@@ -120,6 +121,10 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
           <label className="check" title="Off: only tab-separated text, without borders">
             <input type="checkbox" checked={copyTable} onChange={(e) => setCopyTable(e.target.checked)} />
             <span>Copy cells as a table with borders <span className="muted small">— for Excel, Teams and Outlook; editors still get plain text</span></span>
+          </label>
+          <label className="check" title="Off: the SQL of a closed tab is gone, and the kept ones are deleted now">
+            <input type="checkbox" checked={keepClosed} onChange={(e) => setKeepClosed(e.target.checked)} />
+            <span>Keep closed tabs for a while <span className="muted small">— Ctrl+Shift+T brings back the last 20</span></span>
           </label>
           <label>Updates {version && <span className="muted">(installed: {version})</span>}
             <select value={mode} onChange={(e) => setMode(e.target.value as UpdateMode)}>

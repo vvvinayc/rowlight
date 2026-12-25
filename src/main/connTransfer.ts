@@ -21,8 +21,12 @@ interface ExportFile {
   /** SSH profiles used by the exported connections. */
   sshProfiles?: Omit<SshProfile, 'hasSaved' | 'hostFingerprint' | 'isDefault'>[];
   /** Present only when passwords were included. */
-  secrets?: { kdf: 'scrypt'; salt: string; iv: string; tag: string; data: string };
+  secrets?: Sealed;
 }
+
+export interface Sealed { kdf: 'scrypt'; salt: string; iv: string; tag: string; data: string }
+/** Connections and the SSH profiles they use, as written to a file. */
+export type ConnectionBundle = Pick<ExportFile, 'connections'> & { sshProfiles?: (Omit<SshProfile, 'hasSaved' | 'hostFingerprint' | 'isDefault'> & { isDefault?: boolean })[] };
 
 export interface ImportPreview {
   filePath: string;
@@ -31,6 +35,44 @@ export interface ImportPreview {
 }
 
 const deriveKey = (passphrase: string, salt: Buffer) => crypto.scryptSync(passphrase, salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+
+export function seal(text: string, passphrase: string): Sealed {
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', deriveKey(passphrase, salt), iv);
+  const data = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
+  return { kdf: 'scrypt', salt: salt.toString('base64'), iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: data.toString('base64') };
+}
+
+export function unseal(s: Sealed, passphrase: string): string {
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', deriveKey(passphrase, Buffer.from(s.salt, 'base64')), Buffer.from(s.iv, 'base64'), { authTagLength: 16 });
+    decipher.setAuthTag(Buffer.from(s.tag, 'base64'));
+    return Buffer.concat([decipher.update(Buffer.from(s.data, 'base64')), decipher.final()]).toString('utf8');
+  } catch {
+    throw new Error('Wrong passphrase (or the file was changed). Nothing was imported.');
+  }
+}
+
+/** Connections with their SSH profiles, and (withSecrets) their saved passwords by id. allProfiles: unused ones too. */
+export async function collectConnections(all: ConnectionConfig[], withSecrets: boolean, allProfiles = false): Promise<{ bundle: ConnectionBundle; secrets: Record<string, Secrets> }> {
+  const bundle: ConnectionBundle = { connections: all.map(({ hasSaved: _h, ...c }) => c) };
+  const used = new Set(all.filter((c) => c.ssh.enabled && c.ssh.profileId).map((c) => c.ssh.profileId!));
+  const profiles = store.listProfiles().filter((p) => allProfiles || used.has(p.id));
+  if (profiles.length) bundle.sshProfiles = profiles.map(({ hasSaved: _h, hostFingerprint: _f, isDefault, ...p }) => (allProfiles ? { ...p, isDefault } : p));
+  const secrets: Record<string, Secrets> = {};
+  if (withSecrets) {
+    for (const c of all) {
+      const s = await store.getSavedSecrets(c.id);
+      if (s.dbPassword || s.sshPassword || s.sshPassphrase) secrets[c.id] = s;
+    }
+    for (const p of profiles) {
+      const s = await store.getProfileSecrets(p.id);
+      if (s.sshPassword || s.sshPassphrase) secrets['profile:' + p.id] = s;
+    }
+  }
+  return { bundle, secrets };
+}
 
 export async function exportConnections(win: BrowserWindow, ids: string[], passphrase: string | null): Promise<string | null> {
   const all = store.listConnections().filter((c) => ids.includes(c.id));
@@ -44,31 +86,9 @@ export async function exportConnections(win: BrowserWindow, ids: string[], passp
   });
   if (canceled || !filePath) return null;
 
-  const out: ExportFile = {
-    format: FORMAT,
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    connections: all.map(({ hasSaved: _h, ...c }) => c),
-  };
-  const profileIds = [...new Set(all.filter((c) => c.ssh.enabled && c.ssh.profileId).map((c) => c.ssh.profileId!))];
-  const profiles = profileIds.map((id) => store.getProfile(id)).filter((p): p is SshProfile => !!p);
-  if (profiles.length) out.sshProfiles = profiles.map(({ hasSaved: _h, hostFingerprint: _f, isDefault: _d, ...p }) => p);
-  if (passphrase !== null) {
-    const secrets: Record<string, Secrets> = {};
-    for (const c of all) {
-      const s = await store.getSavedSecrets(c.id);
-      if (s.dbPassword || s.sshPassword || s.sshPassphrase) secrets[c.id] = s;
-    }
-    for (const p of profiles) {
-      const s = await store.getProfileSecrets(p.id);
-      if (s.sshPassword || s.sshPassphrase) secrets['profile:' + p.id] = s;
-    }
-    const salt = crypto.randomBytes(16);
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', deriveKey(passphrase, salt), iv);
-    const data = Buffer.concat([cipher.update(JSON.stringify(secrets), 'utf8'), cipher.final()]);
-    out.secrets = { kdf: 'scrypt', salt: salt.toString('base64'), iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: data.toString('base64') };
-  }
+  const { bundle, secrets } = await collectConnections(all, passphrase !== null);
+  const out: ExportFile = { format: FORMAT, version: 1, exportedAt: new Date().toISOString(), ...bundle };
+  if (passphrase !== null) out.secrets = seal(JSON.stringify(secrets), passphrase);
   fs.writeFileSync(filePath, JSON.stringify(out, null, 2), 'utf8');
   return filePath;
 }
@@ -80,6 +100,7 @@ function readExportFile(filePath: string): ExportFile {
   } catch {
     throw new Error('This file is not a connections export (not valid JSON).');
   }
+  if (parsed?.format === 'rowlight-move') throw new Error('This is a “Move to a new laptop” file: use ☰ Menu → Move to a new laptop…');
   if (!parsed || !LEGACY_FORMATS.includes(parsed.format) || !Array.isArray(parsed.connections)) {
     throw new Error('This file is not a connections export from this app.');
   }
@@ -146,17 +167,16 @@ function cleanProfile(p: any): SshProfile {
 /** Step 2: import. passphrase null = import without passwords. */
 export async function importConnections(filePath: string, passphrase: string | null): Promise<{ imported: string[] }> {
   const f = readExportFile(filePath);
-  let secrets: Record<string, Secrets> = {};
-  if (f.secrets && passphrase !== null) {
-    try {
-      const s = f.secrets;
-      const decipher = crypto.createDecipheriv('aes-256-gcm', deriveKey(passphrase, Buffer.from(s.salt, 'base64')), Buffer.from(s.iv, 'base64'));
-      decipher.setAuthTag(Buffer.from(s.tag, 'base64'));
-      secrets = JSON.parse(Buffer.concat([decipher.update(Buffer.from(s.data, 'base64')), decipher.final()]).toString('utf8'));
-    } catch {
-      throw new Error('Wrong passphrase (or the file was changed). Nothing was imported.');
-    }
-  }
+  const secrets: Record<string, Secrets> = f.secrets && passphrase !== null ? JSON.parse(unseal(f.secrets, passphrase)) : {};
+  const { imported } = await addConnections(f, secrets, false);
+  return { imported };
+}
+
+/**
+ * Adds the connections of a file. moving (a new laptop): folders, compare partners and the default SSH profile come
+ * along, and a connection that is here already is used instead of added again. Returns old id → id here.
+ */
+export async function addConnections(f: ConnectionBundle, secrets: Record<string, Secrets>, moving: boolean): Promise<{ imported: string[]; reused: number; idMap: Record<string, string> }> {
   // SSH profiles: reuse an identical existing profile, otherwise create one. Old id → new id.
   const profileMap = new Map<string, string>();
   const known = store.listProfiles();
@@ -167,7 +187,8 @@ export async function importConnections(filePath: string, passphrase: string | n
     let name = p.name;
     for (let i = 2; known.some((k) => k.name.toLowerCase() === name.toLowerCase()); i++) name = `${p.name} (${i})`;
     const s = secrets['profile:' + String((raw as any)?.id)] ?? {};
-    const created = await store.saveProfile({ ...p, name }, p.askPassword ? {} : {
+    const isDefault = moving && (raw as any)?.isDefault === true && !known.some((k) => k.isDefault);
+    const created = await store.saveProfile({ ...p, name, isDefault }, p.askPassword ? {} : {
       sshPassword: typeof s.sshPassword === 'string' ? s.sshPassword : undefined,
       sshPassphrase: typeof s.sshPassphrase === 'string' ? s.sshPassphrase : undefined,
     });
@@ -177,8 +198,17 @@ export async function importConnections(filePath: string, passphrase: string | n
 
   const existingNames = new Set(store.listConnections().map((c) => c.name.toLowerCase()));
   const imported: string[] = [];
+  const idMap: Record<string, string> = {};
+  const here = store.listConnections();
+  let reused = 0;
   for (const raw of f.connections) {
     const c = clean(raw);
+    const oldId = String((raw as any)?.id ?? '');
+    if (moving) {
+      if (typeof (raw as any)?.folder === 'string') c.folder = (raw as any).folder.slice(0, 200);
+      const same = here.find((h) => h.name === c.name && h.type === c.type && h.host === c.host && h.port === c.port && h.user === c.user && h.database === c.database);
+      if (same) { idMap[oldId] = same.id; reused++; continue; }
+    }
     const oldProfile = (raw as any)?.ssh?.profileId;
     if (c.ssh.enabled && oldProfile && profileMap.has(String(oldProfile))) c.ssh.profileId = profileMap.get(String(oldProfile));
     let name = c.name;
@@ -186,12 +216,22 @@ export async function importConnections(filePath: string, passphrase: string | n
     c.name = name;
     existingNames.add(name.toLowerCase());
     const s = secrets[String((raw as any)?.id)] ?? {};
-    await store.saveConnection(c, c.askPassword ? {} : {
+    const added = await store.saveConnection(c, c.askPassword ? {} : {
       dbPassword: typeof s.dbPassword === 'string' ? s.dbPassword : undefined,
       sshPassword: typeof s.sshPassword === 'string' ? s.sshPassword : undefined,
       sshPassphrase: typeof s.sshPassphrase === 'string' ? s.sshPassphrase : undefined,
     });
+    idMap[oldId] = added.id;
     imported.push(name);
   }
-  return { imported };
+  if (moving) {
+    const old = new Set(here.map((h) => h.id));
+    for (const raw of f.connections) {
+      const { id: oldId, compareWith } = raw as Partial<ConnectionConfig>;
+      if (!oldId || !compareWith) continue;
+      const id = idMap[oldId], partner = idMap[compareWith];
+      if (id && partner && id !== partner && !old.has(id)) store.patchConnection(id, { compareWith: partner });
+    }
+  }
+  return { imported, reused, idMap };
 }

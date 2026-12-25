@@ -16,6 +16,12 @@ const api = {
     importPreview: () => call('connections:importPreview'),
     importFile: (filePath: string, passphrase: string | null) => call('connections:import', filePath, passphrase),
   },
+  move: {
+    export: (data: unknown, passphrase: string | null) => call('move:export', data, passphrase),
+    pick: () => call('move:pick'),
+    open: (filePath: string, passphrase: string | null) => call('move:open', filePath, passphrase),
+    apply: (filePath: string, passphrase: string | null) => call('move:apply', filePath, passphrase),
+  },
   ssh: {
     profiles: () => call('ssh:profiles'),
     saveProfile: (p: unknown, secrets: unknown, fromConnectionId?: string) => call('ssh:saveProfile', p, secrets, fromConnectionId),
@@ -48,7 +54,7 @@ const api = {
   },
   edit: {
     preview: (id: string, changes: unknown) => call('edit:preview', id, changes),
-    save: (id: string, tabId: string, changes: unknown) => call('edit:save', id, tabId, changes),
+    save: (id: string, tabId: string, changes: unknown, stopOnWarning: boolean) => call('edit:save', id, tabId, changes, stopOnWarning),
   },
   mcp: {
     start: (id: string) => call('mcp:start', id),

@@ -2,13 +2,15 @@
 // grid changes into parameterised UPDATE / INSERT / DELETE statements.
 // Pure functions (no driver access) so they are easy to unit test.
 
-import type { ChangeSet, ColumnInfo, EditInfo, RowValues } from '../shared/types';
+import type { ChangeSet, ColumnInfo, EditColumn, EditInfo, RowValues } from '../shared/types';
+import { columnRules } from '../shared/columnRules';
 import { tokenize, type Dialect } from './sqlSafety';
 
 export interface ParamStatement {
   sql: string;
   params: unknown[];
   expectOne: boolean;
+  label?: string;
 }
 
 const unquote = (s: string) => s.replace(/^[\[`"]|[\]`"]$/g, '').replace(/\]\]/g, ']').replace(/``/g, '`');
@@ -73,15 +75,19 @@ export function buildEditInfo(
   if (keyColumns.length === 0) return `table ${table} has no primary key`;
   const byLower = new Map(tableColumns.map((c) => [c.name.toLowerCase(), c.name]));
   const used = new Set<string>();
+  // Computed columns can be shown, not written. (A computed key still identifies the row.)
+  const readOnly = new Set(tableColumns.filter((c) => c.generated && c.key !== 'PRI').map((c) => c.name));
   const columnMap = resultColumns.map((rc) => {
     const real = rc ? byLower.get(rc.toLowerCase()) : undefined;
-    if (!real || used.has(real)) return null; // expression, or a duplicate of an already mapped column
+    if (!real || used.has(real) || readOnly.has(real)) return null; // expression, or a duplicate of an already mapped column
     used.add(real);
     return real;
   });
   const missing = keyColumns.filter((k) => !used.has(k));
   if (missing.length) return `primary key column ${missing.join(', ')} is not in the result`;
-  return { database, table, columnMap, keyColumns };
+  const rules: Record<string, EditColumn> = {};
+  for (const c of tableColumns) { const r = used.has(c.name) ? columnRules(c) : undefined; if (r) rules[c.name] = r; }
+  return { database, table, columnMap, keyColumns, ...(Object.keys(rules).length ? { rules } : {}) };
 }
 
 // ---------- statement builders ----------
@@ -116,10 +122,12 @@ function build(dialect: Dialect, c: ChangeSet, makeParam: () => { p: Param; done
     for (const col of cols) if (!allowed.has(col)) throw new Error(`Column ${col} is not editable.`);
   };
 
+  const keyText = (key: RowValues) => e.keyColumns.map((k) => `${k}=${key[k] ?? 'NULL'}`).join(', ');
+
   for (const d of c.deletes) {
     const { p, done } = makeParam();
     const sql = `DELETE FROM ${t} WHERE ${where(dialect, d.key, e.keyColumns, p)}`;
-    out.push({ sql, params: done(), expectOne: true });
+    out.push({ sql, params: done(), expectOne: true, label: `Delete ${keyText(d.key)}` });
   }
   for (const u of c.updates) {
     const cols = Object.keys(u.set);
@@ -128,16 +136,16 @@ function build(dialect: Dialect, c: ChangeSet, makeParam: () => { p: Param; done
     const { p, done } = makeParam();
     const set = cols.map((col) => `${q(col)} = ${p(u.set[col])}`).join(', ');
     const sql = `UPDATE ${t} SET ${set} WHERE ${where(dialect, u.key, e.keyColumns, p)}`;
-    out.push({ sql, params: done(), expectOne: true });
+    out.push({ sql, params: done(), expectOne: true, label: `Row ${keyText(u.key)}` });
   }
-  for (const row of c.inserts) {
+  for (const [i, row] of c.inserts.entries()) {
     const cols = Object.keys(row);
     check(cols);
     const { p, done } = makeParam();
     const sql = cols.length
       ? `INSERT INTO ${t} (${cols.map(q).join(', ')}) VALUES (${cols.map((col) => p(row[col])).join(', ')})`
       : dialect === 'mysql' ? `INSERT INTO ${t} () VALUES ()` : `INSERT INTO ${t} DEFAULT VALUES`;
-    out.push({ sql, params: done(), expectOne: true });
+    out.push({ sql, params: done(), expectOne: true, label: c.inserts.length > 1 ? `New row ${i + 1} of ${c.inserts.length}` : 'New row' });
   }
   return out;
 }
@@ -160,6 +168,27 @@ export function sqlLiteral(dialect: Dialect, v: unknown): string {
   let s = String(v).replace(/'/g, "''");
   if (dialect === 'mysql') s = s.replace(/\\/g, '\\\\');
   return (dialect === 'mssql' ? "N'" : "'") + s + "'";
+}
+
+/**
+ * Keys of the inserted rows: typed ones, and the number the database gave (`ids`, one per insert).
+ * null when a key is not known (SQL Server identity, a key filled by a trigger).
+ */
+export function newRowKeys(c: ChangeSet, ids: (string | number | undefined)[]): (RowValues | null)[] {
+  return c.inserts.map((row, i) => {
+    const missing = c.edit.keyColumns.filter((k) => row[k] === null || row[k] === undefined);
+    if (missing.length > 1 || (missing.length === 1 && (ids[i] === undefined || c.edit.rules?.[missing[0]]?.needsValue))) return null;
+    return Object.fromEntries(c.edit.keyColumns.map((k) => [k, k === missing[0] ? ids[i] : row[k]]));
+  });
+}
+
+/** SELECT for exactly these rows. */
+export function selectByKeys(dialect: Dialect, e: EditInfo, keys: RowValues[]): string {
+  const lit: Param = (v) => sqlLiteral(dialect, v);
+  const cond = e.keyColumns.length === 1
+    ? `${quoteIdent(dialect, e.keyColumns[0])} IN (${keys.map((k) => lit(k[e.keyColumns[0]])).join(', ')})`
+    : keys.map((k) => `(${where(dialect, k, e.keyColumns, lit)})`).join('\n   OR ');
+  return `SELECT * FROM ${quoteTable(dialect, e)}\nWHERE ${cond}`;
 }
 
 /** Human readable SQL for the pending-changes panel and history (values inlined). */

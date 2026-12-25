@@ -249,6 +249,18 @@ legend { padding: 0 4px; }
 .grid-cell.head.computed { color: var(--muted); font-style: italic; }
 .grid-cell.dirty { background: var(--dirty); }
 .grid-cell.dirty.sel { background: var(--dirty-sel); }
+.grid-cell.problem { box-shadow: inset 0 0 0 1px var(--warn); }
+.pending-problem { flex: 0 1 auto; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--warn); }
+.pending-problem.stop { color: var(--err); }
+.notice-banner { display: flex; align-items: center; gap: 10px; background: var(--ok-bg); color: var(--ok-text); border-bottom: 1px solid var(--ok-border); padding: 6px 10px; }
+.notice-banner .link { color: inherit; }
+.enum-list { position: fixed; z-index: 60; max-height: 200px; overflow: auto; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,.25); padding: 4px; display: flex; flex-direction: column; }
+.enum-list .ctx-item { flex: none; }
+.enum-list .ctx-item.current { background: var(--sel); }
+.enum-list .ctx-item.null { color: var(--null); font-style: italic; }
+.move-side { margin-bottom: 12px; }
+.move-names { margin: 0; padding-left: 18px; max-height: 130px; overflow: auto; }
+.enum-none { padding: 5px 10px; }
 .grid-row.deleted .grid-cell:not(.rownum) { text-decoration: line-through; color: var(--del-text); background: var(--del-bg); }
 .grid-row.inserted .grid-cell:not(.rownum) { background: var(--ins-bg); }
 .grid-row.inserted .grid-cell.rownum { color: var(--ok); font-weight: bold; }

@@ -4,8 +4,8 @@
 
 import sql from 'mssql';
 import type { ColumnInfo, TableDetails, TableInfo } from '../../shared/types';
-import { AppFailure, classifyDbError } from '../errors';
-import { AI_TAB_PREFIX, normalizeRows, type ConnectParams, type Driver, type ExecOutput } from './driver';
+import { AppFailure, atStatement, classifyDbError } from '../errors';
+import { AI_TAB_PREFIX, normalizeRows, type ConnectParams, type Driver, type ExecOutput, type ParamStatement } from './driver';
 
 const quoteName = (name: string) => '[' + name.replace(/]/g, ']]') + ']';
 
@@ -236,9 +236,11 @@ export async function createMssqlDriver(p: ConnectParams, where: string): Promis
       const pool = await tabPool(tabId);
       const tx = new sql.Transaction(pool);
       let total = 0;
+      let at: ParamStatement | undefined;
       try {
         await tx.begin();
         for (const st of statements) {
+          at = st;
           const req = new sql.Request(tx);
           st.params.forEach((v, i) => (v === null ? req.input('p' + i, sql.NVarChar, null) : req.input('p' + i, v as any)));
           const r = await req.query(st.sql);
@@ -250,11 +252,12 @@ export async function createMssqlDriver(p: ConnectParams, where: string): Promis
           }
           total += n;
         }
+        at = undefined;
         await tx.commit();
-        return total;
+        return { rows: total, insertIds: [], notes: [] };
       } catch (e) {
         await tx.rollback().catch(() => {});
-        throw classifyDbError(e, where);
+        throw atStatement(classifyDbError(e, where), at?.label);
       }
     },
     async currentDatabase(tabId) {

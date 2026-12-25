@@ -1,7 +1,7 @@
 // One query tab: Monaco editor + toolbar + results (one sub-tab per result set, plus Messages).
 
 import React, { useEffect, useReducer, useRef, useState } from 'react';
-import type { ConnectionConfig, QueryRunResult, ResultSet, SessionInfo } from '../../shared/types';
+import type { ConnectionConfig, QueryRunResult, ResultSet, SaveResult, SessionInfo } from '../../shared/types';
 import { api, ApiError, errorText, unwrap } from '../api';
 import { copyText } from '../clipboard';
 import { CopyButton } from './CopyButton';
@@ -11,6 +11,7 @@ import { SaveQueryDialog } from './SavedQueries';
 import { CompareView, ComparePicker, type CompareData } from './CompareView';
 import { Icon, MenuButton } from './Icon';
 import { compareTables, isReadOnlyQuery } from '../../shared/compare';
+import { countHidden } from '../../shared/columnRules';
 import { addPin, MAX_PINS, pinTime, type PinnedResult } from '../../shared/pins';
 import { allNumbers, isTextType, listColumn, listPaste, pastedList, toSqlList } from '../../shared/pasteList';
 import { findParams, fillParams } from '../../shared/sqlParams';
@@ -65,7 +66,7 @@ interface Props {
   session?: SessionInfo;
   onNewTab(): void;
   /** Opens SQL in a new query tab of the same connection. */
-  onOpenSql(sql: string): void;
+  onOpenSql(sql: string, run?: boolean): void;
   onToggleReadOnly(): void;
   onRegister(tabId: string, h: EditorHandle | null): void;
   onStatus(msg: string): void;
@@ -125,6 +126,10 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   /** One-line SQL whose "--" comment hides the rest: the proposed layout, shown before it is used. */
   const [commentFix, setCommentFix] = useState<CommentFix | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The save that MySQL's warnings undid: offered again as it is, next to its error. */
+  const [saveAnyway, setSaveAnyway] = useState<{ rs: ResultSet; error: string } | null>(null);
+  /** New rows that were saved but are not in the reloaded result. */
+  const [notice, setNotice] = useState<{ text: string; sql: string } | null>(null);
   const [paramAsk, setParamAsk] = useState<{ names: string[]; textNames: string[]; resolve(v: Record<string, string> | null): void } | null>(null);
   const [saving2, setSavingQuery] = useState<string | null>(null);
   /** The selection, else the statement under the cursor, else the whole script. */
@@ -266,7 +271,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   const [sqlPreview, setSqlPreview] = useState<Record<number, string[]>>({});
 
   // Inline editing: every result that maps to one table with a primary key can be edited, each with its own Save.
-  const editsOf = useResultEdits();
+  const editsOf = useResultEdits(smart().saveChecks);
   const pendingResults = (result?.results ?? [])
     .map((rs, i) => ({ rs, i, e: editsOf(rs) }))
     .filter((x) => x.e.pending.length > 0);
@@ -467,6 +472,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
     setResultsOpen(true); // running always shows the results
     setRunning(true);
     setError(null);
+    setNotice(null);
     setFix(null);
     try {
       const r = await unwrap(api.query.run(conn.id, tab.id, sql));
@@ -481,7 +487,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
         if (ref) onAutoTitle(baseName(ref.table));
       }
       const rows = r.results.reduce((a, b) => a + b.rows.length, 0);
-      onStatus((r.cancelled ? 'Query cancelled' : failed ? 'Query failed' : `${r.results.length ? rows.toLocaleString() + ' rows' : 'Done'} in ${fmtMs(r.totalMs)}`) + starNote);
+      onStatus((r.cancelled ? 'Query cancelled' : failed ? 'Query failed' : `${r.results.length ? rows.toLocaleString() + ' rows' : 'Done'} in ${fmtMs(r.totalMs)}`) + starNote + (r.messages.some((m) => m.warnings?.length) ? ' · ⚠ with warnings, see Messages' : ''));
       onHistoryChanged();
     } catch (e) {
       setError(errorText(e));
@@ -586,25 +592,45 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   };
 
   /** Saves the pending changes of one result (one transaction), then reloads what the save made out of date. */
-  async function saveChanges(rs: ResultSet) {
+  async function saveChanges(rs: ResultSet, anyway = false) {
     const e = editsOf(rs);
     const cs = e.changeSet();
     if (!cs || saving || running) return;
+    const bad = anyway ? undefined : e.pending.find((p) => p.problems.some((x) => x.stop));
+    if (bad) { setError(`Not saved. ${bad.short}: ${bad.problems.find((x) => x.stop)!.text}`); onStatus('Not saved'); return; }
     setSaving(true);
     setError(null);
-    let n: number;
+    setNotice(null);
+    let saved: SaveResult;
     try {
-      n = await unwrap(api.edit.save(conn.id, tab.id, cs));
+      saved = await unwrap(api.edit.save(conn.id, tab.id, cs, smart().saveChecks && !anyway));
     } catch (err) {
-      setError('Save failed, nothing was changed: ' + errorText(err));
+      const kind = err instanceof ApiError ? err.error.kind : 'unknown';
+      if (kind === 'save-warning') {
+        const text = `Not saved, nothing was changed: MySQL would store something else than what you entered.\n${errorText(err)}`;
+        setError(text);
+        setSaveAnyway({ rs, error: text });
+      } else if (kind === 'save-partial') {
+        setError(`Save failed, and this table cannot undo (its type has no transactions, e.g. MyISAM): changes before the failed one may already be in the table. Check the table before you save again.\n${errorText(err)}`);
+      } else setError('Save failed, nothing was changed: ' + errorText(err));
+      onStatus('Not saved: your changes are still here, correct them and save again');
       setSaving(false);
       return;
     }
+    const n = saved.rows;
     e.reset();
     onHistoryChanged();
     try {
-      const all = await reloadAfterSave(rs);
-      onStatus(`Saved: ${n} row(s) changed${all ? '' : '. Run the query again to see the saved values'}`);
+      const fresh = await reloadAfterSave(rs);
+      const hidden = fresh?.edit ? countHidden(saved.newKeys, fresh.edit.columnMap, fresh.rows) : 0;
+      if (hidden && saved.showSql) {
+        setNotice({
+          text: `${saved.inserted === 1 ? 'The new row was' : `All ${saved.inserted} new rows were`} saved. ${hidden === saved.inserted ? (hidden === 1 ? 'It is' : 'They are') : `${hidden} of them ${hidden === 1 ? 'is' : 'are'}`} not in this result, because your query's WHERE or row limit leaves ${hidden === 1 ? 'it' : 'them'} out.`,
+          sql: saved.showSql,
+        });
+      }
+      const unsure = saved.inserted > saved.newKeys.length ? `, ${saved.inserted} new. If you do not see them, your query's WHERE or row limit leaves them out` : '';
+      onStatus(`Saved: ${n} row(s) changed${unsure}${fresh ? '' : '. Run the query again to see the saved values'}${saved.notes.length ? ` · MySQL: ${saved.notes.join('; ')}` : ''}`);
     } catch (err) {
       // The save itself went through: never report it as failed because the reload did.
       setError(`Saved ${n} row(s), but the result could not be reloaded (run the query again to see the saved values): ` + errorText(err));
@@ -616,13 +642,14 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   /**
    * Re-reads the saved result, and other results of the same table without unsaved edits, by running ONLY their own
    * SELECT. Never the whole script: it may contain UPDATE / INSERT / DELETE that must not run a second time.
-   * Returns false when the saved result's statement is not a pure read, so it was left as it is.
+   * Returns the saved result as it is now; null when its statement is not a pure read, so it was left as it is.
    */
-  async function reloadAfterSave(saved: ResultSet): Promise<boolean> {
+  async function reloadAfterSave(saved: ResultSet): Promise<ResultSet | null> {
+    let now: ResultSet | null = null;
     const sameTable = (x: ResultSet) => !!x.edit && x.edit.database === saved.edit!.database && x.edit.table === saved.edit!.table;
     const targets = (result?.results ?? []).filter((x) => x === saved || (sameTable(x) && !editsOf(x).pending.length));
     for (const old of targets) {
-      if (!old.sql || !isReadOnlyQuery(old.sql)) { if (old === saved) return false; continue; }
+      if (!old.sql || !isReadOnlyQuery(old.sql)) { if (old === saved) return null; continue; }
       const r = await unwrap(api.query.run(conn.id, tab.id, old.sql));
       const failed = r.messages.find((m) => m.error)?.error;
       if (failed) throw new Error(failed.message);
@@ -630,9 +657,10 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
       if (!fresh) throw new Error('the query returned no result');
       // The tab's database may have been switched since: never show another table's rows as the saved ones.
       if (fresh.edit?.database !== old.edit?.database || fresh.edit?.table !== old.edit?.table) throw new Error('it now reads another table');
+      if (old === saved) now = fresh;
       setResult((cur) => (cur ? { ...cur, results: cur.results.map((x) => (x === old ? fresh : x)) } : cur));
     }
-    return true;
+    return now;
   }
 
   /** Finds likely intended names for an "Unknown column / table" error (offline, from the metadata cache). */
@@ -900,6 +928,11 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
         {resultsOpen && error && !pinView && (
           <div className="error-banner">
             {error}
+            {saveAnyway?.error === error && pendingResults.some((x) => x.rs === saveAnyway.rs) && (
+              <div className="did-you-mean">
+                Correct the value and save again, or <button className="fix-btn" disabled={saving || running || readOnly} title="Save exactly this, and accept what MySQL makes of it" onClick={() => saveChanges(saveAnyway.rs, true)}>Save anyway</button>
+              </div>
+            )}
             {fix && (
               <div className="did-you-mean">
                 Did you mean{' '}
@@ -911,6 +944,13 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
                 <span className="muted small"> (click to fix and run again)</span>
               </div>
             )}
+          </div>
+        )}
+        {resultsOpen && notice && !pinView && (
+          <div className="notice-banner">
+            <span>{notice.text}</span>
+            <button onClick={() => { onOpenSql(notice.sql, true); setNotice(null); }} title={notice.sql.slice(0, 1500)}>{'Show the new rows'}</button>
+            <button className="link" onClick={() => setNotice(null)}>Close</button>
           </div>
         )}
         <div className="result-body" style={resultsOpen ? undefined : { display: 'none' }}>
@@ -1013,6 +1053,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
                   {/* the whole statement, from its first line (no cut at 800 characters) */}
                   <pre className="msg-sql">{m.sql}</pre>
                   {m.note && <div className="msg-note">{m.note}</div>}
+                  {m.warnings?.map((w, k) => <div key={k} className="msg-note">⚠ {w}</div>)}
                   {m.error && <div className="msg-err">{m.error.message}</div>}
                 </div>
               ))}
@@ -1050,7 +1091,8 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
                     : e.pending.map((p, k) => (
                       <div key={k} className={'pending-item ' + p.kind}>
                         <span className="kind">{p.kind.toUpperCase()}</span>
-                        <span className="label">{p.label}</span>
+                        <span className="label" title={p.label}>{p.label}</span>
+                        {p.problems.length > 0 && <span className={'pending-problem' + (p.problems.some((x) => x.stop) ? ' stop' : '')} title={p.problems.map((x) => x.text).join('\n')}>⚠ {p.problems[0].text}{p.problems.length > 1 ? ` (+${p.problems.length - 1})` : ''}</span>}
                         <button className="link" onClick={() => e.revert(p)} title="Revert this change">↺ revert</button>
                       </div>
                     ))}

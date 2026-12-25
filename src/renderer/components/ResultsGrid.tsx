@@ -8,6 +8,8 @@ import { pastedList } from '../../shared/pasteList';
 import { api, errorText, unwrap } from '../api';
 import { copyCells, copyText } from '../clipboard';
 import { CopyButton } from './CopyButton';
+import { EnumEditor } from './EnumEditor';
+import { enumMatch, shortList } from '../../shared/columnRules';
 import { Icon } from './Icon';
 import { isMac, mod } from '../platform';
 import type { GridEditApi, SqlKind } from './useRowEdits';
@@ -179,7 +181,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
   const [viewer, setViewer] = useState<{ col: string; value: string } | null>(null);
-  const [editing, setEditing] = useState<{ r: number; c: number; text: string } | null>(null);
+  const [editing, setEditing] = useState<{ r: number; c: number; text: string; /** opened by this key */ typed?: string; changed?: boolean } | null>(null);
   const [large, setLarge] = useState<{ row: number; c: number; original: string; text: string; caret?: number } | null>(null);
   /** Several lines pasted on one cell: ask where they go. */
   const [pasteAsk, setPasteAsk] = useState<{ text: string; lines: number } | null>(null);
@@ -359,9 +361,10 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
     }
     const v = val(view[vr], c);
     const cur = v === null || v === undefined ? '' : String(v);
+    if (edit!.enumOf(c)) { setEditing({ r: vr, c, text: cur, typed: initial }); return true; }
     // A one-line box would drop the line breaks (and Save would write that): use the large editor.
     if (initial === undefined && /[\r\n]/.test(cur)) { openLarge(vr, c, cur); return true; }
-    setEditing({ r: vr, c, text: initial ?? cur });
+    setEditing({ r: vr, c, text: initial ?? cur, changed: initial !== undefined });
     return true;
   }
 
@@ -372,9 +375,11 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
     setLarge({ row: view[vr], c, original: v === null || v === undefined ? '' : String(v), text, caret });
   }
 
-  function commitEdit(move?: [number, number]) {
+  /** pick: the value chosen in an enum list (v undefined: none). Otherwise the typed text; only opening a cell changes nothing (NULL stays NULL). */
+  function commitEdit(move?: [number, number], pick?: { v: string | null | undefined }) {
     if (!editing) return;
-    edit!.setCell(view[editing.r], editing.c, editing.text);
+    if (pick) { if (pick.v !== undefined) edit!.setCell(view[editing.r], editing.c, pick.v); }
+    else if (editing.changed) edit!.setCell(view[editing.r], editing.c, editing.text);
     const next = move ? {
       r: Math.max(0, Math.min(view.length - 1, editing.r + move[0])),
       c: Math.max(0, Math.min(columns.length - 1, editing.c + move[1])),
@@ -421,23 +426,34 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
 
   function applyPaste(block: string[][]) {
     if (!edit || !sel) return;
-    const value = (s: string) => (s === 'NULL' ? null : s);
     let done = 0, skipped = 0;
+    const refused = new Set<number>();
+    /** An enum column takes only its own values. */
+    const put = (vr: number, c: number, s: string) => {
+      if (!canEditCell(vr, c)) { skipped++; return; }
+      const list = s === 'NULL' ? undefined : edit.enumOf(c)?.values;
+      const v = s === 'NULL' ? null : list ? enumMatch(list, s) : s;
+      if (v === undefined) { refused.add(c); return; }
+      edit.setCell(view[vr], c, v);
+      done++;
+    };
     if (block.length === 1 && block[0].length === 1) {
       for (let vr = sel.r1; vr <= sel.r2; vr++) for (let c = sel.c1; c <= sel.c2; c++) {
-        if (canEditCell(vr, c)) { edit.setCell(view[vr], c, value(block[0][0])); done++; } else skipped++;
+        put(vr, c, block[0][0]);
       }
     } else {
       block.forEach((cells, i) => cells.forEach((v, j) => {
         const vr = sel.r1 + i, c = sel.c1 + j;
         if (vr >= view.length || c >= columns.length) { skipped++; return; }
-        if (canEditCell(vr, c)) { edit.setCell(view[vr], c, value(v)); done++; } else skipped++;
+        put(vr, c, v);
       }));
       const last = { r: Math.min(view.length - 1, sel.r1 + block.length - 1), c: Math.min(columns.length - 1, sel.c1 + Math.max(...block.map((b) => b.length)) - 1) };
       setAnchor({ r: sel.r1, c: sel.c1 });
       setFocus(last);
     }
-    onStatus?.(`Pasted into ${done} cell${done === 1 ? '' : 's'}${skipped ? ` (${skipped} skipped: not editable or outside the grid)` : ''}. Click Save to write the changes.`);
+    onStatus?.(`Pasted into ${done} cell${done === 1 ? '' : 's'}${skipped ? ` (${skipped} skipped: not editable or outside the grid)` : ''}.` +
+      [...refused].map((c) => ` ${columns[c]} was left as it is where the value is not allowed (${shortList(edit.enumOf(c)?.values ?? [])}).`).join('') +
+      (done ? ' Click Save to write the changes.' : ''));
   }
 
   function deleteRows() {
@@ -699,11 +715,21 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
                     onMouseEnter={() => { if (rowDrag.current) setFocus({ r, c: columns.length - 1 }); }}
                   >{state === 'inserted' ? '+' : r + 1}</div>
                   {columns.map((_, c) => {
+                    if (editing && editing.r === r && editing.c === c && edit?.enumOf(c)) {
+                      const e = edit.enumOf(c)!, now = val(rowIdx, c);
+                      return (
+                        <div key={c} className="grid-cell editing" style={{ width: widths[c] }}>
+                          <EnumEditor values={e.values} nullable={e.nullable} value={now === null || now === undefined ? null : String(now)} typed={editing.typed}
+                            onDone={(v, move) => commitEdit(move, { v })}
+                            onRefused={(t) => onStatus?.(`Not changed: ${columns[c]} cannot be '${t}'. Allowed: ${shortList(e.values)}`)} />
+                        </div>
+                      );
+                    }
                     if (editing && editing.r === r && editing.c === c) {
                       return (
                         <div key={c} className="grid-cell editing" style={{ width: widths[c] }}>
                           <input autoFocus value={editing.text}
-                            onChange={(e) => setEditing({ ...editing, text: e.target.value })}
+                            onChange={(e) => setEditing({ ...editing, text: e.target.value, changed: true })}
                             onBlur={() => commitEdit()}
                             onPaste={(e) => {
                               // This box has one line: text with line breaks goes to the large editor, unchanged.
@@ -729,13 +755,14 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
                     }
                     const v = val(rowIdx, c);
                     const text = display(v);
+                    const problem = edit?.problemAt(rowIdx, c);
                     return (
                       <div key={c}
                         className={'grid-cell' + (v === null ? ' null' : '') + (typeof v === 'number' ? ' num' : '') +
-                          (edit?.isDirty(rowIdx, c) ? ' dirty' : '') + (isSel(r, c) ? ' sel' : '') +
+                          (edit?.isDirty(rowIdx, c) ? ' dirty' : '') + (problem ? ' problem' : '') + (isSel(r, c) ? ' sel' : '') +
                           (focus && focus.r === r && focus.c === c ? ' focus' : '')}
                         style={{ width: widths[c] }}
-                        title={text.length > 40 ? text.slice(0, 500) : undefined}
+                        title={problem ? '⚠ ' + problem : text.length > 40 ? text.slice(0, 500) : undefined}
                         onMouseDown={(e) => {
                           if (e.button !== 0) return;
                           scrollRef.current?.focus();
@@ -783,7 +810,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
               {item(<>Exclude: <b>{col}</b> {isNull ? 'is not NULL' : '≠'} <code>{isNull ? '' : short}</code></>, () => add(true), 'Hide rows with this value')}
               <div className="ctx-sep" />
               {item('Copy value', async () => { if (await menuCopy(isNull ? '' : shown, 'Value copied')) lastCellCopied = isNull ? null : shown; })}
-              {canEditCell(menu.r, menu.c) && item('Edit in a larger box…', () => { const m = menu; setMenu(null); openLarge(m.r, m.c, isNull ? '' : shown); }, 'For long text and text with several lines (e.g. a stored query)')}
+              {canEditCell(menu.r, menu.c) && !edit!.enumOf(menu.c) && item('Edit in a larger box…', () => { const m = menu; setMenu(null); openLarge(m.r, m.c, isNull ? '' : shown); }, 'For long text and text with several lines (e.g. a stored query)')}
               {item(<>Copy as condition <code>{cond.length > 34 ? cond.slice(0, 34) + '…' : cond}</code></>, () => { menuCopy(cond, 'Copied: ' + cond); }, 'For a WHERE clause')}
               {sel && (sel.r1 !== sel.r2 || sel.c1 !== sel.c2) && item('Copy selected cells (Ctrl+C)', () => { setMenu(null); copy(false); })}
               {valueFilters.length > 0 && <><div className="ctx-sep" />{item('Remove value filters', () => { setValueFilters([]); setMenu(null); })}</>}
