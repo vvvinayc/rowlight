@@ -1,9 +1,10 @@
 // "Share with Claude": start/stop the local read-only MCP server for one connection,
-// connect it to the Claude desktop app (one-time), or show the Claude Code command.
+// connect the Claude apps (one time, for all connections), or show the raw HTTP command.
 
 import React, { useEffect, useState } from 'react';
 import type { ConnectionConfig, McpShareInfo } from '../../shared/types';
-import { api, errorText, unwrap, type CodeStatus, type DesktopStatus } from '../api';
+import type { ClaudeSetup } from '../../shared/claudeShares';
+import { api, errorText, unwrap } from '../api';
 import { CopyButton } from './CopyButton';
 import { defaultReadOnlyForName } from '../../shared/defaults';
 
@@ -18,19 +19,22 @@ interface Props {
 export function ShareDialog({ conn, info, onStart, onStop, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [desktop, setDesktop] = useState<DesktopStatus | null>(null);
-  const [justAdded, setJustAdded] = useState(false);
+  const [setup, setSetup] = useState<ClaudeSetup | null>(null);
+  const [changing, setChanging] = useState(false);
+  const [justChanged, setJustChanged] = useState<'connectClaude' | 'disconnectClaude' | null>(null);
   const [showCode, setShowCode] = useState(false);
-  const [code, setCode] = useState<CodeStatus | null>(null);
-  const [codeJustAdded, setCodeJustAdded] = useState(false);
   // PROD / DR (by name, or coloured red): results leave this PC, so ask for an explicit OK first.
   const looksProd = defaultReadOnlyForName(conn.name) || conn.color === 'red';
   const [ack, setAck] = useState(false);
 
   useEffect(() => {
-    unwrap(api.mcp.desktopStatus(conn.id)).then(setDesktop).catch(() => setDesktop(null));
-    unwrap(api.mcp.codeStatus(conn.id)).then(setCode).catch(() => setCode(null));
+    unwrap(api.mcp.setup(conn.id)).then(setSetup).catch((e) => setError(errorText(e)));
   }, [conn.id]);
+
+  const both = setup ? [['Claude desktop app', setup.desktop] as const, ['Claude Code (VS Code, terminal, Code tab)', setup.code] as const].filter(([, a]) => a.found) : [];
+  const apps = both.map(([name]) => name);
+  const connected = both.filter(([, a]) => a.connected).map(([name]) => name);
+  const todo = both.some(([, a]) => !a.connected || a.old > 0);
 
   async function act(fn: () => Promise<void>) {
     setBusy(true);
@@ -38,21 +42,14 @@ export function ShareDialog({ conn, info, onStart, onStop, onClose }: Props) {
     try { await fn(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
 
-  const addDesktop = () => act(async () => {
-    setDesktop(await unwrap(api.mcp.addDesktop(conn.id)));
-    setJustAdded(true);
-  });
-  const addCode = () => act(async () => {
-    setCode(await unwrap(api.mcp.addCode(conn.id)));
-    setCodeJustAdded(true);
-  });
-  const removeCode = () => act(async () => {
-    setCode(await unwrap(api.mcp.removeCode(conn.id)));
-    setCodeJustAdded(false);
-  });
-  const removeDesktop = () => act(async () => {
-    setDesktop(await unwrap(api.mcp.removeDesktop(conn.id)));
-    setJustAdded(false);
+  const change = (what: 'connectClaude' | 'disconnectClaude') => act(async () => {
+    setChanging(true);
+    try {
+      const r = await unwrap(api.mcp[what](conn.id));
+      setSetup(r);
+      setJustChanged(what);
+      if (r.errors.length) setError(r.errors.join('\n\n'));
+    } finally { setChanging(false); }
   });
 
   return (
@@ -60,58 +57,48 @@ export function ShareDialog({ conn, info, onStart, onStop, onClose }: Props) {
       <div className="modal share-dialog" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
         <h3>✦ Share “{conn.name}” with Claude</h3>
 
-        {/* ---- Step 1: Claude desktop app (one-time) ---- */}
+        {/* ---- Step 1: connect Claude (one time, for all connections) ---- */}
         <div className="share-step">
           <div className="step-no">1</div>
           <div className="step-body">
-            <b>Connect your Claude apps</b> <span className="muted small">(one time only)</span>
-            <div className="app-row-title">Claude desktop app (chat)</div>
-            {desktop === null ? (
+            <div><b>Connect Claude</b> <span className="muted small">(one time, for all connections)</span></div>
+            {!setup ? (
               <div className="muted small">Checking…</div>
-            ) : !desktop.found ? (
-              <div className="muted small">The Claude desktop app was not found on this PC. Install it from claude.ai/download, open it once, then reopen this window.</div>
-            ) : desktop.installed ? (
-              <div className="small">
-                <span className="ok-text">✓ Added to Claude Desktop</span> as <code>{desktop.serverName}</code>{' '}
-                <button className="link" onClick={removeDesktop} disabled={busy}>Remove</button>
-                {justAdded && (
-                  <div className="restart-note">
-                    Now <b>fully quit</b> Claude Desktop (right-click its icon near the clock → <b>Quit</b>) and open it again.
-                    You only need to do this once.
+            ) : !apps.length ? (
+              <div className="muted small">Neither the Claude desktop app nor Claude Code was found on this PC. Install one of them (claude.ai/download, or the “Claude Code” extension in VS Code), open it once, then reopen this window.</div>
+            ) : (
+              <>
+                {connected.length > 0 && (
+                  <div className="small">
+                    <span className="ok-text">✓ Connected: {connected.join(', ')}</span>{' '}
+                    <button className="link" onClick={() => change('disconnectClaude')} disabled={busy}>Remove</button>
                   </div>
                 )}
-              </div>
-            ) : (
-              <div>
-                <button className="primary" onClick={addDesktop} disabled={busy}>Add Rowlight to Claude Desktop</button>
-                <div className="muted small">Adds a “{conn.name}” tool to Claude Desktop's settings. No password or token is stored there.</div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* ---- Step 1b: Claude Code (VS Code / terminal / Code tab) ---- */}
-        <div className="share-step sub">
-          <div className="step-no ghost" />
-          <div className="step-body">
-            <div className="app-row-title">Claude Code: VS Code extension, terminal, Code tab</div>
-            {code === null ? (
-              <div className="muted small">Checking…</div>
-            ) : code.installed ? (
-              <div className="small">
-                <span className="ok-text">✓ Added to Claude Code</span> as <code>{code.serverName}</code>{' '}
-                <button className="link" onClick={removeCode} disabled={busy}>Remove</button>
-                {codeJustAdded && (
-                  <div className="restart-note">Start a <b>new</b> Claude conversation in VS Code (or run <code>/mcp</code>) to load it.</div>
+                {setup.oldConnections > 0 && (
+                  <div className="restart-note">
+                    Claude still uses the old kind of entry, one for each connection ({setup.oldConnections}). They keep working, but Claude starts a helper program for every one of them.
+                    One entry can replace them all.
+                  </div>
                 )}
-              </div>
-            ) : !code.cliFound ? (
-              <div className="muted small">Claude Code was not found. Install the “Claude Code” extension in VS Code, then reopen this window.</div>
-            ) : (
-              <div>
-                <button className="primary" onClick={addCode} disabled={busy}>Add Rowlight to Claude Code</button>
-                <div className="muted small">Works in every project: when Claude is fixing a bug in VS Code it can look up data here.</div>
-              </div>
+                {todo && (
+                  <div>
+                    <button className="primary" onClick={() => change('connectClaude')} disabled={busy}>
+                      {changing ? 'Working…' : setup.oldConnections > 0 ? (setup.oldConnections === 1 ? 'Replace the old entry' : `Replace the ${setup.oldConnections} entries with one`) : 'Connect Claude'}
+                    </button>
+                    <div className="muted small">For: {apps.join(', ')}. No password or token is stored there.</div>
+                  </div>
+                )}
+                {justChanged && (
+                  <div className="restart-note">
+                    {setup.desktop.found && <div>Claude desktop app: <b>fully quit</b> it (right-click its icon near the clock → <b>Quit</b>) and open it again.</div>}
+                    {setup.code.found && <div>Claude Code: start a <b>new</b> conversation.</div>}
+                    {justChanged === 'connectClaude' && <div>You only need to do this once. Claude may ask again for permission to use Rowlight.</div>}
+                  </div>
+                )}
+                {!todo && !justChanged && <div className="muted small">New connections need no setup: just click ✦ on them.</div>}
+                {!setup.code.found && <div className="muted small">Claude Code was not found (VS Code extension or terminal). If you install it later, connect it here.</div>}
+                {!setup.desktop.found && <div className="muted small">The Claude desktop app was not found. If you install it later, connect it here.</div>}
+              </>
             )}
           </div>
         </div>

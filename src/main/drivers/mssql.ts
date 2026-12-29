@@ -193,7 +193,8 @@ export async function createMssqlDriver(p: ConnectParams, where: string): Promis
                 c.DATA_TYPE + ISNULL('(' + CASE WHEN c.CHARACTER_MAXIMUM_LENGTH = -1 THEN 'max'
                      ELSE CAST(c.CHARACTER_MAXIMUM_LENGTH AS varchar(10)) END + ')', '') AS type,
                 c.IS_NULLABLE AS nullable,
-                CASE WHEN k.COLUMN_NAME IS NOT NULL THEN 'PRI' ELSE '' END AS keyType
+                CASE WHEN k.COLUMN_NAME IS NOT NULL THEN 'PRI' ELSE '' END AS keyType,
+                CASE WHEN n.column_name IS NOT NULL THEN 1 ELSE 0 END AS isAuto
          FROM ${quoteName(db)}.INFORMATION_SCHEMA.COLUMNS c
          LEFT JOIN (
            SELECT ku.TABLE_SCHEMA, ku.TABLE_NAME, ku.COLUMN_NAME
@@ -202,9 +203,15 @@ export async function createMssqlDriver(p: ConnectParams, where: string): Promis
              ON tc.CONSTRAINT_NAME = ku.CONSTRAINT_NAME AND tc.TABLE_SCHEMA = ku.TABLE_SCHEMA
            WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
          ) k ON k.TABLE_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME AND k.COLUMN_NAME = c.COLUMN_NAME
+         LEFT JOIN (
+           SELECT s.name AS schema_name, o.name AS table_name, i.name AS column_name
+           FROM ${quoteName(db)}.sys.identity_columns i
+           JOIN ${quoteName(db)}.sys.objects o ON o.object_id = i.object_id
+           JOIN ${quoteName(db)}.sys.schemas s ON s.schema_id = o.schema_id
+         ) n ON n.schema_name = c.TABLE_SCHEMA AND n.table_name = c.TABLE_NAME AND n.column_name = c.COLUMN_NAME
          WHERE c.TABLE_SCHEMA = @schema AND c.TABLE_NAME = @name
          ORDER BY c.ORDINAL_POSITION`, { schema, name });
-      return rows.map((r): ColumnInfo => ({ name: r.name, type: r.type, nullable: r.nullable === 'YES', key: r.keyType }));
+      return rows.map((r): ColumnInfo => ({ name: r.name, type: r.type, nullable: r.nullable === 'YES', key: r.keyType, auto: !!r.isAuto }));
     },
     async exec(tabId, text): Promise<ExecOutput> {
       const pool = await tabPool(tabId);

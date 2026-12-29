@@ -1,7 +1,9 @@
 // Claude Desktop ⇄ Rowlight bridge (MCP over stdio).
 //
-// Claude Desktop can only start local programs as MCP servers, so its config runs:
-//   Rowlight.exe <this file> --connection <id>      (with ELECTRON_RUN_AS_NODE=1)
+// Claude can only start local programs as MCP servers, so its config runs:
+//   Rowlight.exe <this file> --all-connections      (with ELECTRON_RUN_AS_NODE=1)
+// One bridge serves every connection: each tool call names the connection it is for.
+// Entries made by Rowlight 0.17.11 and older use --connection <id>, one bridge per connection. They still work.
 // The bridge answers initialize / tools/list itself (so the tools are always visible), and forwards
 // tool calls to Rowlight's share server. It reads the CURRENT address + token of the share from
 // %APPDATA%\Rowlight\mcp-shares.json on every call, so the config never contains a token and you never
@@ -12,12 +14,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { pickProtocolVersion, SERVER_VERSION, TOOLS } from '../main/mcpTools';
-
-interface ShareEntry { url: string; token: string; name: string }
+import { pickProtocolVersion, SERVER_VERSION, TOOLS, TOOLS_FOR_ALL } from '../main/mcpTools';
+import { ONE_FLAG, pickShare, shareNames, type ShareEntry } from '../shared/claudeShares';
 
 const args = process.argv.slice(2);
 const argValue = (flag: string) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined; };
+const forAll = args.includes(ONE_FLAG);
 const connectionId = argValue('--connection') ?? '';
 const connectionName = argValue('--name') ?? 'database';
 const sharesFile = argValue('--shares') ?? path.join(process.env.APPDATA ?? '', 'Rowlight', 'mcp-shares.json');
@@ -30,19 +32,31 @@ function send(msg: unknown) {
   process.stdout.write(JSON.stringify(msg) + '\n');
 }
 
-function currentShare(): ShareEntry | undefined {
+function currentShares(): Record<string, ShareEntry> {
   try {
-    const all = JSON.parse(fs.readFileSync(sharesFile, 'utf8')) as Record<string, ShareEntry>;
-    return all[connectionId];
+    return JSON.parse(fs.readFileSync(sharesFile, 'utf8')) as Record<string, ShareEntry>;
   } catch {
-    return undefined;
+    return {};
   }
 }
 
 async function forward(msg: any): Promise<unknown> {
-  const share = currentShare();
-  const toolError = (text: string) => ({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text }], isError: true } });
-  if (!share) return toolError(NOT_SHARING);
+  const reply = (text: string, isError: boolean) => ({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text }], isError } });
+  const toolError = (text: string) => reply(text, true);
+  const shares = currentShares();
+  let share: ShareEntry | undefined = shares[connectionId];
+  let notSharing = NOT_SHARING;
+  if (forAll) {
+    const names = shareNames(shares);
+    if (msg.params?.name === 'list_connections') return reply(names.length ? 'Shared now:\n' + names.map((n) => `- ${n}`).join('\n') : (pickShare({}, '') as { error: string }).error, false);
+    const { connection, ...toolArgs } = msg.params?.arguments ?? {};
+    const picked = pickShare(shares, connection);
+    if ('error' in picked) return toolError(picked.error);
+    share = picked.share;
+    notSharing = (pickShare({}, '') as { error: string }).error;
+    msg = { ...msg, params: { ...msg.params, arguments: toolArgs } };
+  }
+  if (!share) return toolError(notSharing);
   try {
     const res = await fetch(share.url, {
       method: 'POST',
@@ -50,11 +64,15 @@ async function forward(msg: any): Promise<unknown> {
       body: JSON.stringify(msg),
       signal: AbortSignal.timeout(60_000),
     });
-    if (res.status === 401) return toolError(NOT_SHARING); // sharing was restarted with a new token
+    if (res.status === 401) return toolError(notSharing); // sharing was restarted with a new token
     const text = await res.text();
-    return text ? JSON.parse(text) : toolError(`Rowlight returned HTTP ${res.status}`);
+    if (!text) return toolError(`Rowlight returned HTTP ${res.status}`);
+    const answer = JSON.parse(text);
+    // Always say where the answer comes from, so a result is never taken for another database.
+    if (forAll && Array.isArray(answer?.result?.content)) answer.result.content.push({ type: 'text', text: `(Connection: ${share.name})` });
+    return answer;
   } catch {
-    return toolError(NOT_SHARING); // Rowlight closed or sharing stopped
+    return toolError(notSharing); // Rowlight closed or sharing stopped
   }
 }
 
@@ -69,13 +87,15 @@ async function handle(msg: any) {
         protocolVersion: pickProtocolVersion(msg.params?.protocolVersion),
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'rowlight', version: SERVER_VERSION },
-        instructions: `Read-only SQL access to the Rowlight connection "${connectionName}" (only while it is shared in Rowlight). ` +
+        instructions: (forAll
+          ? 'Read-only SQL access to the database connections the user shares in Rowlight. Call list_connections first and pass the "connection" to every other tool. '
+          : `Read-only SQL access to the Rowlight connection "${connectionName}" (only while it is shared in Rowlight). `) +
           'Use list_tables and describe_table before writing queries.',
       });
     case 'ping':
       return ok({});
     case 'tools/list':
-      return ok({ tools: TOOLS });
+      return ok({ tools: forAll ? TOOLS_FOR_ALL : TOOLS });
     case 'resources/list':
       return ok({ resources: [] });
     case 'prompts/list':
@@ -101,4 +121,4 @@ rl.on('line', (line) => {
   }
 });
 rl.on('close', () => process.exit(0));
-process.stderr.write(`rowlight bridge started for connection ${connectionId} (shares file: ${sharesFile})\n`);
+process.stderr.write(`rowlight bridge started for ${forAll ? 'all connections' : 'connection ' + connectionId} (shares file: ${sharesFile})\n`);

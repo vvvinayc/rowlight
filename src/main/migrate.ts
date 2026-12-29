@@ -5,14 +5,14 @@
 //    Must run BEFORE the app is ready, so Chromium has not opened "Local Storage" yet.
 //    Saved passwords keep working: DPAPI encryption is tied to the Windows user, not to the app.
 // 2. Claude links: entries in Claude Desktop / Claude Code that still start the OLD exe (or point at the
-//    old shares file) are rewritten to this app. Only in the installed app (never from `npm run dev`).
+//    old shares file) are rewritten to this app, each in its place. Only in the installed app (never from `npm run dev`).
 
 import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as store from './store';
-import { addToDesktop, desktopStatus } from './claudeDesktop';
-import { addToCode, codeStatus } from './claudeCode';
+import { relinkDesktop } from './claudeDesktop';
+import { relinkCode } from './claudeCode';
 
 const OLD_NAMES = ['LumenSQL', 'LiteSQL']; // newest first
 // 'Local State' holds the key that encrypts saved passwords: without it they cannot be decrypted.
@@ -40,24 +40,15 @@ export function migrateOldData(): string | null {
 /** Re-points Claude Desktop / Claude Code entries that were made by an older install. */
 export async function relinkClaudeEntries(log: (msg: string) => void): Promise<void> {
   if (!app.isPackaged && !process.env.ROWLIGHT_FORCE_RELINK) return; // dev runs must not touch real configs
-  for (const c of store.listConnections()) {
-    try {
-      const d = desktopStatus(c.id);
-      if (d.serverName && !d.installed) {
-        addToDesktop(c.id, c.name);
-        log(`Updated Claude Desktop entry for "${c.name}"`);
-      }
-    } catch (e) {
-      log(`Could not update Claude Desktop entry for "${c.name}": ${(e as Error).message}`);
-    }
-    try {
-      const k = codeStatus(c.id);
-      if (k.serverName && !k.installed && k.cliFound) {
-        await addToCode(c.id, c.name);
-        log(`Updated Claude Code entry for "${c.name}"`);
-      }
-    } catch (e) {
-      log(`Could not update Claude Code entry for "${c.name}": ${(e as Error).message}`);
-    }
+  const ids = new Set(store.listConnections().map((c) => c.id));
+  try {
+    for (const n of relinkDesktop(ids)) log(`Updated Claude Desktop entry ${n}`);
+  } catch (e) {
+    log(`Could not update the Claude Desktop entries: ${(e as Error).message}`);
+  }
+  try {
+    for (const n of await relinkCode(ids)) log(`Updated Claude Code entry ${n}`);
+  } catch (e) {
+    log(`Could not update the Claude Code entries: ${(e as Error).message}`);
   }
 }

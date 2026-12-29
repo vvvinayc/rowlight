@@ -9,6 +9,7 @@ import { api, errorText, unwrap } from '../api';
 import { copyCells, copyText } from '../clipboard';
 import { CopyButton } from './CopyButton';
 import { EnumEditor } from './EnumEditor';
+import { InsertDialog } from './InsertDialog';
 import { enumMatch, shortList } from '../../shared/columnRules';
 import { Icon } from './Icon';
 import { isMac, mod } from '../platform';
@@ -51,7 +52,7 @@ interface Props {
   /** false: no Pivot button (the pivot result itself). */
   pivot?: boolean;
   /** Turns a change set into readable SQL (no execution). Present when the result maps to one table. */
-  onPreviewSql?(cs: ChangeSet): Promise<string[]>;
+  onPreviewSql?(cs: ChangeSet, layout?: 'insert'): Promise<string[]>;
   /** Double-click on a cell (row index into `rows`, column index); return true when handled (no value viewer). */
   onCellDoubleClick?(row: number, col: number): boolean;
   /** Opens generated SQL in a new query tab. */
@@ -186,6 +187,7 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
   /** Several lines pasted on one cell: ask where they go. */
   const [pasteAsk, setPasteAsk] = useState<{ text: string; lines: number } | null>(null);
   const [generated, setGenerated] = useState<{ title: string; sql: string } | null>(null);
+  const [inserting, setInserting] = useState<{ title: string; changes: ChangeSet } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
   const editable = !!edit && !!canEdit;
@@ -478,10 +480,12 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
     const rs = picked.length ? picked : view;
     if (!rs.length) { onStatus?.('No rows'); return; }
     if (rs.length > 5000 && !window.confirm(`Generate ${kind.toUpperCase()} statements for ${rs.length.toLocaleString()} rows?`)) return;
+    const title = (n: number) => `${kind.toUpperCase()} for ${n} row(s)${picked.length ? '' : ' (all shown rows)'}`;
+    if (kind === 'insert') { setInserting({ title: title(rs.length), changes: edit.sqlFor(kind, rs) }); return; }
     try {
       const lines = await onPreviewSql(edit.sqlFor(kind, rs));
-      if (!lines.length) { onStatus?.(kind === 'insert' ? 'Nothing to generate' : 'New (unsaved) rows have no key yet: only INSERT works for them'); return; }
-      setGenerated({ title: `${kind.toUpperCase()} for ${lines.length} row(s)${picked.length ? '' : ' (all shown rows)'}`, sql: lines.join('\n') });
+      if (!lines.length) { onStatus?.('New (unsaved) rows have no key yet: only INSERT works for them'); return; }
+      setGenerated({ title: title(lines.length), sql: lines.join('\n') });
     } catch (e) {
       onStatus?.('Could not generate SQL: ' + errorText(e));
     }
@@ -834,6 +838,10 @@ function GridInner({ columns, rows, resetKey, exportName, onStatus, edit, canEdi
           })()}
           {totals.cells > 2_000_000 && <span className="muted">too many cells to add up</span>}
         </div>
+      )}
+      {inserting && onPreviewSql && (
+        <InsertDialog title={inserting.title} changes={inserting.changes} mssql={dialect === 'mssql'} makeSql={onPreviewSql} onOpenSql={onOpenSql}
+          onClose={() => { setInserting(null); scrollRef.current?.focus(); }} />
       )}
       {generated && (
         <div className="modal-backdrop" onMouseDown={() => setGenerated(null)}>

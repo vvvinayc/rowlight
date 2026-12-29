@@ -2,13 +2,14 @@
 //
 // 1. mcp-shares.json (in Rowlight's data folder) holds the address + token of each RUNNING share.
 //    The bridge (src/bridge/bridge.ts) reads it on every tool call. Entries are removed when sharing stops.
-// 2. "Add to Claude Desktop" writes one entry per connection into claude_desktop_config.json, which
+// 2. "Connect Claude" writes one entry for all connections into claude_desktop_config.json, which
 //    starts the bridge. The entry contains no token, so it never has to change.
+//    (Up to 0.17.11 there was one entry per connection; those keep working until they are replaced.)
 
 import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { mcpServerName } from './mcpTools';
+import { findEntries, ONE_FLAG, oneName, relinked, type ClaudeAppState, type McpEntry, type ShareEntry } from '../shared/claudeShares';
 
 const CONFIG_FILE = 'claude_desktop_config.json';
 
@@ -18,7 +19,7 @@ export function sharesFilePath(): string {
   return path.join(app.getPath('userData'), 'mcp-shares.json');
 }
 
-function readShares(): Record<string, { url: string; token: string; name: string }> {
+function readShares(): Record<string, ShareEntry> {
   try {
     return JSON.parse(fs.readFileSync(sharesFilePath(), 'utf8'));
   } catch {
@@ -33,7 +34,7 @@ function writeShares(all: Record<string, unknown>) {
   fs.renameSync(tmp, sharesFilePath());
 }
 
-export function publishShare(connectionId: string, entry: { url: string; token: string; name: string }) {
+export function publishShare(connectionId: string, entry: ShareEntry) {
   writeShares({ ...readShares(), [connectionId]: entry });
 }
 
@@ -99,21 +100,19 @@ const appImage = () => (process.platform === 'linux' ? process.env.APPIMAGE : un
 /** The program Claude starts for the bridge. */
 export const bridgeCommand = () => appImage() ?? process.execPath;
 
-export interface McpEntry { command: string; args: string[]; env?: Record<string, string> }
-
-/** How to start the bridge for one connection (used for Claude Desktop and Claude Code). No token inside. */
-export function bridgeEntry(connectionId: string, connectionName: string): McpEntry {
+/** How to start the one bridge for all connections (Claude Desktop and Claude Code). No token inside. */
+export function bridgeEntry(): McpEntry {
   return {
     command: bridgeCommand(),
     // --no-sandbox at the end: the bridge ignores it, and it stops the AppImage launcher from putting the same
     // switch in front of the script, where the Node mode would refuse it.
-    args: [bridgeScriptPath(), '--connection', connectionId, '--name', connectionName, '--shares', sharesFilePath(), ...(appImage() ? ['--no-sandbox'] : [])],
+    args: [bridgeScriptPath(), ONE_FLAG, '--shares', sharesFilePath(), ...(appImage() ? ['--no-sandbox'] : [])],
     env: { ELECTRON_RUN_AS_NODE: '1' },
   };
 }
 
-export const isBridgeFor = (e: { args?: unknown } | undefined, connectionId: string) =>
-  !!e && Array.isArray(e.args) && e.args.includes('--connection') && e.args[e.args.indexOf('--connection') + 1] === connectionId;
+/** Does this entry start the bridge of the program that runs now (not of a folder it was moved from)? */
+export const isCurrent = (e: McpEntry | undefined) => !!e && e.command === bridgeCommand() && e.args[0] === bridgeScriptPath();
 
 function readConfig(file: string): { mcpServers?: Record<string, McpEntry>; [k: string]: unknown } {
   if (!fs.existsSync(file)) return {};
@@ -126,62 +125,74 @@ function readConfig(file: string): { mcpServers?: Record<string, McpEntry>; [k: 
   }
 }
 
-const isOurs = isBridgeFor;
-
-export interface DesktopStatus {
-  found: boolean;
-  installed: boolean;
-  serverName?: string;
-  files: string[];
+/** Entries in Claude Desktop's settings, and whether Claude can reach this connection with them. */
+export function desktopState(connectionId: string): ClaudeAppState & { oldIds: string[] } {
+  const dirs = claudeConfigDirs();
+  const none = { found: dirs.length > 0, connected: false, old: 0, ready: false, oldIds: [] as string[] };
+  if (!dirs.length) return none;
+  try {
+    // Only the first (preferred) config counts: an entry in an old/unused location does not help.
+    return { found: true, ...appState(readConfig(path.join(dirs[0], CONFIG_FILE)).mcpServers, connectionId) };
+  } catch { return none; } // unreadable: treat as not connected
 }
 
-export function desktopStatus(connectionId: string): DesktopStatus {
-  const dirs = claudeConfigDirs();
-  const files = dirs.map((d) => path.join(d, CONFIG_FILE));
-  // Only the first (preferred) config counts: an entry in an old/unused location does not help.
-  for (const f of files.slice(0, 1)) {
-    try {
-      const cfg = readConfig(f);
-      for (const [name, e] of Object.entries(cfg.mcpServers ?? {})) {
-        if (isOurs(e, connectionId)) {
-          return { found: true, installed: e.command === bridgeCommand() && e.args[0] === bridgeScriptPath(), serverName: name, files };
-        }
-      }
-    } catch { /* unreadable: treat as not installed */ }
-  }
-  return { found: dirs.length > 0, installed: false, files };
+/** The same check for the server list of Claude Desktop and of Claude Code. */
+export function appState(servers: Record<string, McpEntry> | undefined, connectionId: string) {
+  const f = findEntries(servers, sharesFilePath());
+  const connected = !!f.one && isCurrent(servers![f.one]);
+  return {
+    connected,
+    old: Object.values(f.old).flat().length,
+    oldIds: Object.keys(f.old),
+    ready: connected || (f.old[connectionId] ?? []).some((n) => isCurrent(servers![n])),
+  };
 }
 
-/** Adds (or updates) the Rowlight entry for one connection in every Claude Desktop config found. */
-export function addToDesktop(connectionId: string, connectionName: string): DesktopStatus {
-  const dirs = claudeConfigDirs();
-  if (!dirs.length) throw new Error('Claude Desktop was not found on this PC. Install the Claude desktop app, open it once, then try again.');
-  const entry = bridgeEntry(connectionId, connectionName);
-  for (const dir of dirs) {
+function changeConfigs(change: (servers: Record<string, McpEntry>) => boolean, create: boolean) {
+  for (const dir of claudeConfigDirs()) {
     const file = path.join(dir, CONFIG_FILE);
+    if (!create && !fs.existsSync(file)) continue;
     const cfg = readConfig(file);
+    if (!change((cfg.mcpServers ??= {}))) continue;
     if (fs.existsSync(file) && !fs.existsSync(file + '.rowlight-backup')) fs.copyFileSync(file, file + '.rowlight-backup');
-    const servers = (cfg.mcpServers ??= {});
-    for (const [name, e] of Object.entries(servers)) if (isOurs(e, connectionId)) delete servers[name];
-    let name = mcpServerName(connectionName);
-    if (servers[name]) name += '-' + connectionId.slice(0, 6); // another server already uses this name
-    servers[name] = entry;
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(file, JSON.stringify(cfg, null, 2), 'utf8');
   }
-  return desktopStatus(connectionId);
 }
 
-export function removeFromDesktop(connectionId: string): DesktopStatus {
-  for (const dir of claudeConfigDirs()) {
-    const file = path.join(dir, CONFIG_FILE);
-    if (!fs.existsSync(file)) continue;
-    const cfg = readConfig(file);
+function dropOurs(servers: Record<string, McpEntry>): boolean {
+  const f = findEntries(servers, sharesFilePath());
+  const names = [...(f.one ? [f.one] : []), ...Object.values(f.old).flat()];
+  for (const n of names) delete servers[n];
+  return names.length > 0;
+}
+
+/** Writes the one entry in every Claude Desktop config found, in place of the old ones (one per connection). */
+export function connectDesktop() {
+  changeConfigs((servers) => {
+    dropOurs(servers);
+    servers[oneName(servers, sharesFilePath())] = bridgeEntry();
+    return true;
+  }, true);
+}
+
+/** The entry pointed at this program, when it is one of ours that starts an older or moved one. */
+export const relink = (e: McpEntry, ids: ReadonlySet<string>) =>
+  relinked(e, { command: bridgeCommand(), script: bridgeScriptPath(), sharesFile: sharesFilePath() }, ids);
+
+export function relinkDesktop(ids: ReadonlySet<string>): string[] {
+  const done = new Set<string>();
+  changeConfigs((servers) => {
     let changed = false;
-    for (const [name, e] of Object.entries(cfg.mcpServers ?? {})) {
-      if (isOurs(e, connectionId)) { delete cfg.mcpServers![name]; changed = true; }
+    for (const [name, e] of Object.entries(servers)) {
+      const next = relink(e, ids);
+      if (next) { servers[name] = next; done.add(name); changed = true; }
     }
-    if (changed) fs.writeFileSync(file, JSON.stringify(cfg, null, 2), 'utf8');
-  }
-  return desktopStatus(connectionId);
+    return changed;
+  }, false);
+  return [...done];
+}
+
+export function disconnectDesktop() {
+  changeConfigs(dropOurs, false);
 }

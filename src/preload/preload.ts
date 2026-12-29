@@ -53,7 +53,7 @@ const api = {
     useDatabase: (id: string, tabId: string, db: string) => call('query:useDatabase', id, tabId, db),
   },
   edit: {
-    preview: (id: string, changes: unknown) => call('edit:preview', id, changes),
+    preview: (id: string, changes: unknown, layout?: string) => call('edit:preview', id, changes, layout),
     save: (id: string, tabId: string, changes: unknown, stopOnWarning: boolean) => call('edit:save', id, tabId, changes, stopOnWarning),
   },
   mcp: {
@@ -61,12 +61,9 @@ const api = {
     stop: (id: string) => call('mcp:stop', id),
     list: () => call('mcp:list'),
     usage: () => call('mcp:usage'),
-    desktopStatus: (id: string) => call('mcp:desktopStatus', id),
-    addDesktop: (id: string) => call('mcp:addDesktop', id),
-    removeDesktop: (id: string) => call('mcp:removeDesktop', id),
-    codeStatus: (id: string) => call('mcp:codeStatus', id),
-    addCode: (id: string) => call('mcp:addCode', id),
-    removeCode: (id: string) => call('mcp:removeCode', id),
+    setup: (id: string) => call('mcp:setup', id),
+    connectClaude: (id: string) => call('mcp:connectClaude', id),
+    disconnectClaude: (id: string) => call('mcp:disconnectClaude', id),
   },
   private: {
     load: () => call('private:load'),

@@ -125,7 +125,8 @@ features of a desktop SQL client, plus guard rails so a stray `DELETE` never rea
 - Edit cells, set NULL, add and delete rows directly in the grid.
 - **⧉ Duplicate** copies the selected rows as new rows (primary key left empty for auto-increment); edit and Save.
 - **Generate SQL…** writes `INSERT`, `UPDATE` or `DELETE` statements for the selected rows (or all shown rows), with
-  Copy and *Open in new tab*. Nothing is run, so it also works in read-only mode.
+  Copy and *Open in new tab*. Nothing is run, so it also works in read-only mode. For `INSERT` you choose the columns
+  (the auto-generated id is left out at first).
 - The **pending changes** panel lists every change with *revert*, *Revert all* and *Show SQL*.
 - **Save** runs everything in **one transaction** with parameterised statements, keyed on the primary key. If a row
   was changed by someone else meanwhile, everything is rolled back.
@@ -145,23 +146,22 @@ features of a desktop SQL client, plus guard rails so a stray `DELETE` never rea
 
 ## Claude integration (MCP)
 
-Rowlight runs a small local [MCP](https://modelcontextprotocol.io) server for the connection you choose to share.
+Rowlight runs a small local [MCP](https://modelcontextprotocol.io) server for each connection you choose to share.
 
 ![Share with Claude](docs/screenshots/share-with-claude.png)
 
-1. **Connect your Claude apps (once)**
-   - **Claude Desktop** (chat): click *Add Rowlight to Claude Desktop*, then restart Claude Desktop.
-   - **Claude Code** (VS Code extension, terminal, Claude Desktop's Code tab): click *Add Rowlight to Claude Code*.
-     When Claude is fixing a bug in your repository, it can look up the data it needs.
+1. **Connect Claude (once, for all connections):** click *Connect Claude*, then restart Claude Desktop. It covers the
+   Claude desktop app and Claude Code (VS Code extension, terminal, the desktop app's Code tab): when Claude is fixing a
+   bug in your repository, it can look up the data it needs.
 2. **Start sharing** a connection whenever you want Claude to use it.
 3. Ask Claude, e.g. *"Using Production, how many orders were cancelled last week?"*
 
-Tools: `list_tables`, `describe_table`, `query`.
+Tools: `list_connections`, `list_tables`, `describe_table`, `query`. With several connections shared, Claude has to name one.
 
 **Safety model**
 - Listens on `127.0.0.1` only. A **new random bearer token** is created every time you share; browser origins are
   refused (DNS-rebinding protection).
-- The Claude config entries start a tiny local bridge and **contain no password or token**. The bridge reads the
+- The Claude config entry starts one tiny local bridge for all connections and **contains no password or token**. The bridge reads the
   current share address from Rowlight's data folder.
 - Claude is **always read-only** (statement checks, plus a `READ ONLY` session on MySQL), gets max **500 rows**, and
   queries are cancelled after **15 s**.

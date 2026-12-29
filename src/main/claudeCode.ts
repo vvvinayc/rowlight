@@ -9,16 +9,8 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { bridgeCommand, bridgeEntry, isBridgeFor } from './claudeDesktop';
-import { mcpServerName } from './mcpTools';
-
-export interface CodeStatus {
-  /** A Claude Code CLI was found (VS Code extension, standalone or npm install). */
-  cliFound: boolean;
-  cliPath?: string;
-  installed: boolean;
-  serverName?: string;
-}
+import { appState, bridgeEntry, claudeConfigDirs, connectDesktop, desktopState, disconnectDesktop, isCurrent, relink, sharesFilePath } from './claudeDesktop';
+import { findEntries, oneName, type ClaudeAppState, type ClaudeSetup } from '../shared/claudeShares';
 
 const home = () => process.env.USERPROFILE ?? os.homedir();
 const CLI = process.platform === 'win32' ? 'claude.exe' : 'claude';
@@ -61,13 +53,8 @@ function readClaudeJson(): any {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; }
 }
 
-export function codeStatus(connectionId: string): CodeStatus {
-  const cliPath = findClaudeCli();
-  const servers = readClaudeJson().mcpServers ?? {};
-  for (const [name, e] of Object.entries<any>(servers)) {
-    if (isBridgeFor(e, connectionId)) return { cliFound: !!cliPath, cliPath, installed: e.command === bridgeCommand(), serverName: name };
-  }
-  return { cliFound: !!cliPath, cliPath, installed: false };
+export function codeState(connectionId: string): ClaudeAppState & { oldIds: string[] } {
+  return { found: !!findClaudeCli(), ...appState(readClaudeJson().mcpServers, connectionId) };
 }
 
 /**
@@ -84,25 +71,64 @@ async function removeLegacyHttpEntries(cli: string, name: string) {
   }
 }
 
-export async function addToCode(connectionId: string, connectionName: string): Promise<CodeStatus> {
-  const cli = findClaudeCli();
-  if (!cli) {
-    throw new Error('Claude Code was not found. Install the "Claude Code" extension in VS Code (or the Claude Code CLI), then try again.');
+const remove = (cli: string, name: string) => run(cli, ['mcp', 'remove', name, '--scope', 'user']);
+
+/** Adds the one entry first; the old ones (one per connection) go only when that worked. */
+async function connectCode(cli: string) {
+  const servers = readClaudeJson().mcpServers;
+  const f = findEntries(servers, sharesFilePath());
+  const name = f.one ?? oneName(servers, sharesFilePath());
+  if (!f.one || !isCurrent(servers[f.one])) {
+    if (f.one) await remove(cli, f.one);
+    const r = await run(cli, ['mcp', 'add-json', name, JSON.stringify({ type: 'stdio', ...bridgeEntry() }), '--scope', 'user']);
+    if (!r.ok) throw new Error('Claude Code could not add the server:\n' + r.out);
   }
-  const name = mcpServerName(connectionName);
-  const entry = { type: 'stdio', ...bridgeEntry(connectionId, connectionName) };
-  const previous = codeStatus(connectionId).serverName; // e.g. the old litesql-… name
-  if (previous && previous !== name) await run(cli, ['mcp', 'remove', previous, '--scope', 'user']);
-  await run(cli, ['mcp', 'remove', name, '--scope', 'user']); // replace an older entry, if any
-  const r = await run(cli, ['mcp', 'add-json', name, JSON.stringify(entry), '--scope', 'user']);
-  if (!r.ok) throw new Error('Claude Code could not add the server:\n' + r.out);
+  for (const old of Object.values(f.old).flat()) await remove(cli, old); // one at a time: they all write the same file
+  const left = Object.values(findEntries(readClaudeJson().mcpServers, sharesFilePath()).old).flat();
+  if (left.length) throw new Error('Claude Code did not remove these old entries: ' + left.join(', '));
   await removeLegacyHttpEntries(cli, name);
-  return codeStatus(connectionId);
 }
 
-export async function removeFromCode(connectionId: string): Promise<CodeStatus> {
+export async function relinkCode(ids: ReadonlySet<string>): Promise<string[]> {
   const cli = findClaudeCli();
-  const st = codeStatus(connectionId);
-  if (cli && st.serverName) await run(cli, ['mcp', 'remove', st.serverName, '--scope', 'user']);
-  return codeStatus(connectionId);
+  const done: string[] = [];
+  if (!cli) return done;
+  for (const [name, e] of Object.entries<any>(readClaudeJson().mcpServers ?? {})) {
+    const next = relink(e, ids);
+    if (!next) continue;
+    await remove(cli, name);
+    const r = await run(cli, ['mcp', 'add-json', name, JSON.stringify(next), '--scope', 'user']);
+    if (!r.ok) throw new Error(`${name}: ${r.out}`);
+    done.push(name);
+  }
+  return done;
 }
+
+async function disconnectCode(cli: string) {
+  const f = findEntries(readClaudeJson().mcpServers, sharesFilePath());
+  for (const name of [...(f.one ? [f.one] : []), ...Object.values(f.old).flat()]) {
+    const r = await remove(cli, name);
+    if (!r.ok) throw new Error(`Claude Code could not remove ${name}:\n${r.out}`);
+  }
+}
+
+// ---------- both Claude apps together (the Share dialog) ----------
+
+export function claudeSetup(connectionId: string, errors: string[] = []): ClaudeSetup {
+  const { oldIds: a, ...desktop } = desktopState(connectionId);
+  const { oldIds: b, ...code } = codeState(connectionId);
+  return { desktop, code, oldConnections: new Set([...a, ...b]).size, errors };
+}
+
+/** Runs the change for each app that is there. A problem in one app does not stop the other. */
+async function eachApp(connectionId: string, desktop: () => void, code: (cli: string) => Promise<void>): Promise<ClaudeSetup> {
+  const errors: string[] = [];
+  const text = (e: unknown) => String((e as Error)?.message ?? e);
+  if (claudeConfigDirs().length) try { desktop(); } catch (e) { errors.push('Claude desktop app: ' + text(e)); }
+  const cli = findClaudeCli();
+  if (cli) try { await code(cli); } catch (e) { errors.push('Claude Code: ' + text(e)); }
+  return claudeSetup(connectionId, errors);
+}
+
+export const connectClaude = (id: string) => eachApp(id, connectDesktop, connectCode);
+export const disconnectClaude = (id: string) => eachApp(id, disconnectDesktop, disconnectCode);

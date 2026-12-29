@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.17.11. Rowlight is a SQL client for Windows, Mac and Linux for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.17.12. Rowlight is a SQL client for Windows, Mac and Linux for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -281,6 +281,13 @@ Write `where loan_id = :loan` and run. A box asks for `:loan` and shows exactly 
 
 **Generate SQL…:** `INSERT`, `UPDATE` or `DELETE` statements for the selected rows (or all shown rows), with **Copy** and **Open in new tab**. Nothing is run, so it also works on read-only connections.
 
+For **INSERT** you choose the columns, and the SQL changes as you tick:
+
+- **Auto-generated id** is off at first, so the new row gets its own id. Tick it to keep the same id, for example to copy the row into another database. (On SQL Server, Rowlight then adds the `IDENTITY_INSERT` lines the database asks for.)
+- **Version, created / updated columns** are found by their names; **Columns that are NULL** are NULL in every chosen row. Untick them to leave them out.
+- The list on the left switches any single column on or off; **All** and **None** do all of them.
+- A warning names a column you left out that must have a value.
+
 ## 11. JSON
 
 - **Paste JSON into a tab and press Ctrl+Shift+F:** one value per line. Values stay exactly as stored (`655.00` stays `655.00`, long numbers keep every digit). Right-click → **JSON: one line** puts it back on one line. Broken or cut-off JSON is still laid out, with a message giving the line and column of the problem.
@@ -353,9 +360,12 @@ Run the same query on two connections and see the differences.
 
 **✦ Share with Claude** lets Claude (desktop app or Claude Code in VS Code) run **read-only** queries on this connection.
 
-- **Step 1 (once):** add Rowlight to Claude Desktop or Claude Code with the button.
+- **Step 1 (once, for all connections):** click **Connect Claude**. It connects the Claude desktop app and Claude Code, whichever are on this PC. Then fully quit the Claude desktop app and open it again; in Claude Code, start a new conversation. New connections need no setup later.
+  - **Coming from 0.17.11 or older?** Claude then has one entry, and one running helper program, for each connection. They keep working. **Replace the … entries with one** swaps them for a single one, which also shows far fewer "Rowlight" lines in the Task Manager. Claude may ask for permission again, because the tools have a new name.
+  - The helper is started by Claude, also while Rowlight is closed. It cannot reach a database by itself: it only passes questions to Rowlight, for connections you share.
 - **Step 2:** click **✦** on the connection (left panel) to start sharing; click it again to stop. The first time, this opens the setup of step 1. **⋮ → Share with Claude** in the toolbar opens the full dialog.
 - **Claude activity:** click **✦** in the status bar (or ☰ Menu → Claude activity). It shows how many connections are shared now and, per connection, Claude's queries today and in total, table look-ups, failed queries and the last use. All your connections are listed, each with an on/off switch. Switching on **connects first** when needed, in the background without a new tab; switching off only stops sharing, the connection stays open. The **copy** button next to a name copies the exact name, to tell Claude which connection to use (also: right-click a connection on the left → *Copy name*). **Queries** opens the history with only the queries Claude ran.
+  - With several connections shared, Claude has to name the one it wants, and every answer says which connection it came from. A name that is not shared is refused, never replaced by another one.
   - The small number next to ✦ on a connection counts Claude's requests (queries and look-ups) since you started sharing.
   - The totals start with the Claude queries still in your history.
 - Local only (127.0.0.1), a new secret token each time, read-only on the server too.

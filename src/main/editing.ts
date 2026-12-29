@@ -4,6 +4,7 @@
 
 import type { ChangeSet, ColumnInfo, EditColumn, EditInfo, RowValues } from '../shared/types';
 import { columnRules } from '../shared/columnRules';
+import { wrapItems } from '../shared/insertColumns';
 import { tokenize, type Dialect } from './sqlSafety';
 
 export interface ParamStatement {
@@ -189,6 +190,23 @@ export function selectByKeys(dialect: Dialect, e: EditInfo, keys: RowValues[]): 
     ? `${quoteIdent(dialect, e.keyColumns[0])} IN (${keys.map((k) => lit(k[e.keyColumns[0]])).join(', ')})`
     : keys.map((k) => `(${where(dialect, k, e.keyColumns, lit)})`).join('\n   OR ');
   return `SELECT * FROM ${quoteTable(dialect, e)}\nWHERE ${cond}`;
+}
+
+/** Generate SQL → INSERT: one statement per row, long lists over several lines. */
+export function insertScript(dialect: Dialect, c: ChangeSet): string[] {
+  const t = quoteTable(dialect, c.edit);
+  const allowed = new Set(c.edit.columnMap);
+  const lines = c.inserts.map((row) => {
+    const cols = Object.keys(row);
+    for (const col of cols) if (!allowed.has(col)) throw new Error(`Column ${col} is not editable.`);
+    return `INSERT INTO ${t}\n  (${wrapItems(cols.map((n) => quoteIdent(dialect, n)), '   ')})\n` +
+      `VALUES\n  (${wrapItems(cols.map((n) => sqlLiteral(dialect, row[n])), '   ')});`;
+  });
+  // SQL Server refuses a typed identity value unless this is switched on for the table.
+  if (dialect === 'mssql' && c.inserts.some((row) => Object.keys(row).some((n) => c.edit.rules?.[n]?.auto))) {
+    return [`SET IDENTITY_INSERT ${t} ON;`, ...lines, `SET IDENTITY_INSERT ${t} OFF;`];
+  }
+  return lines;
 }
 
 /** Human readable SQL for the pending-changes panel and history (values inlined). */

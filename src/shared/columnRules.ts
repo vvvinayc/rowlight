@@ -23,6 +23,7 @@ export function columnRules(c: ColumnInfo): EditColumn | undefined {
   const r: EditColumn = {};
   const list = enumValues(c.type);
   if (list) r.enum = list;
+  if (c.auto) r.auto = true;
   if (!c.nullable) r.notNull = true;
   if (c.key === 'UNI') r.unique = true;
   // Only when the driver reports defaults (MySQL): otherwise nothing is claimed.

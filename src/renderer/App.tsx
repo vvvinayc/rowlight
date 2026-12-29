@@ -458,16 +458,16 @@ export function App() {
     setShares((s) => { const n = { ...s }; delete n[id]; return n; });
     setStatus(`Stopped sharing ${connById(id)?.name ?? ''} with Claude`);
   }
-  /** ✦ on a connection: on / off in one click. On connects first, in the background. Off keeps the connection open. The first time (Claude not set up for it yet) opens the full dialog. */
+  /** ✦ on a connection: on / off in one click. On connects first, in the background. Off keeps the connection open. The first time (Claude not connected yet) opens the full dialog. */
   async function toggleShare(id: string) {
     const conn = connById(id);
     if (!conn) return;
     try {
       if (shares[id]) { await stopShare(id); return; }
-      const [d, c] = await Promise.all([unwrap(api.mcp.desktopStatus(id)).catch(() => null), unwrap(api.mcp.codeStatus(id)).catch(() => null)]);
+      const setup = await unwrap(api.mcp.setup(id)).catch(() => null);
       const share = () => { startShare(id).catch((e) => setAlert({ title: `Could not share “${conn.name}”`, text: errorText(e) })); };
       const connected = (next: () => void) => { if (sessions[id]) next(); else connect(id, undefined, true, next); };
-      if (!d?.installed && !c?.installed) { connected(() => setShareFor(id)); return; } // that dialog asks for the PROD OK itself
+      if (!setup?.desktop.ready && !setup?.code.ready) { connected(() => setShareFor(id)); return; } // that dialog asks for the PROD OK itself
       if (!defaultReadOnlyForName(conn.name) && conn.color !== 'red') { connected(share); return; }
       setConfirm({
         title: `Share “${conn.name}” with Claude?`,

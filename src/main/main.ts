@@ -17,8 +17,8 @@ import { migrateOldData, relinkClaudeEntries } from './migrate';
 import { decryptV10, legacyKeys } from './secretRepair';
 import * as updater from './updater';
 import { addClaudeUse, claudeUsage, forgetClaudeUse } from './claudeUsage';
-import { addToCode, codeStatus, removeFromCode } from './claudeCode';
-import { addToDesktop, clearShares, desktopStatus, publishShare, removeFromDesktop, unpublishShare } from './claudeDesktop';
+import { claudeSetup, connectClaude, disconnectClaude } from './claudeCode';
+import { clearShares, publishShare, unpublishShare } from './claudeDesktop';
 import * as store from './store';
 
 app.setName('Rowlight');
@@ -209,7 +209,7 @@ function registerIpc() {
     try { if (fs.statSync(file).size > 1_000_000) fs.renameSync(file, file + '.old'); } catch { /* new file */ }
     fs.appendFileSync(file, `${new Date().toISOString()} v${app.getVersion()} ${String(text).slice(0, 20000)}\n\n`);
   });
-  handle('edit:preview', (id: string, changes: ChangeSet) => session(id).previewChanges(changes));
+  handle('edit:preview', (id: string, changes: ChangeSet, layout?: 'insert') => session(id).previewChanges(changes, layout));
   handle('edit:save', (id: string, tabId: string, changes: ChangeSet, stopOnWarning?: boolean) => session(id).saveChanges(tabId, changes, stopOnWarning !== false));
 
   handle('mcp:start', async (id: string) => {
@@ -223,15 +223,12 @@ function registerIpc() {
     });
     const info = await share.start();
     shares.set(id, share);
-    publishShare(id, { url: info.url, token: info.token, name: session(id).config.name }); // for the Claude Desktop bridge
+    publishShare(id, { url: info.url, token: info.token, name: session(id).config.name }); // for the bridge Claude starts
     return info;
   });
-  handle('mcp:desktopStatus', (id: string) => desktopStatus(id));
-  handle('mcp:addDesktop', (id: string) => addToDesktop(id, session(id).config.name));
-  handle('mcp:removeDesktop', (id: string) => removeFromDesktop(id));
-  handle('mcp:codeStatus', (id: string) => codeStatus(id));
-  handle('mcp:addCode', (id: string) => addToCode(id, session(id).config.name));
-  handle('mcp:removeCode', (id: string) => removeFromCode(id));
+  handle('mcp:setup', (id: string) => claudeSetup(id));
+  handle('mcp:connectClaude', (id: string) => connectClaude(id));
+  handle('mcp:disconnectClaude', (id: string) => disconnectClaude(id));
   handle('mcp:stop', (id: string) => stopShare(id));
   handle('mcp:usage', () => claudeUsage());
   handle('mcp:list', () => [...shares.values()].map((s) => s.info!).filter(Boolean));

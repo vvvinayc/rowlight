@@ -704,7 +704,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
     setTimeout(() => runRef.current(fixed, 'script'), 0);
   }
 
-  const previewSql = (cs: import('../../shared/types').ChangeSet) => unwrap(api.edit.preview(conn.id, cs));
+  const previewSql = (cs: import('../../shared/types').ChangeSet, layout?: 'insert') => unwrap(api.edit.preview(conn.id, cs, layout));
 
   async function cancel() {
     await api.query.cancel(conn.id, tab.id);

@@ -398,6 +398,18 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid var(--border); bo
 .error-boundary { padding: 12px 16px; color: var(--err-text); background: var(--err-bg); border: 1px solid var(--err-border); margin: 8px; border-radius: 6px; overflow: auto; flex: 1; }
 .error-boundary pre { white-space: pre-wrap; font: 12px Consolas, monospace; }
 .value-viewer.sql-gen { font: 12px Consolas, monospace; white-space: pre; }
+.insert-dialog { width: 940px; max-width: 95vw; }
+.insert-dialog label.check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.insert-groups { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 10px; }
+.insert-body { display: flex; gap: 10px; height: 50vh; }
+.insert-cols { flex: none; width: 240px; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 4px; }
+.insert-cols-head { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.insert-list { flex: 1; overflow: auto; padding: 4px 8px; }
+.insert-list label.check { padding: 2px 0; }
+.insert-list input { flex: none; }
+.insert-list .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.insert-body .value-viewer { flex: 1; min-width: 0; height: 100%; resize: none; }
+.insert-warn { margin-top: 8px; padding: 6px 8px; border-radius: 4px; font-size: 13px; background: var(--warn-bg2); color: var(--warn-text); }
 .grid-toolbar select.gen-sql { margin-left: 4px; }
 
 .shortcut-how { color: var(--muted); font-size: 11.5px; margin-top: 2px; line-height: 1.35; }

@@ -152,7 +152,7 @@ export interface ColumnInfo {
   type: string;
   nullable: boolean;
   key?: string;
-  /** Filled by the database (AUTO_INCREMENT) / has a default. Only when the driver reports it (MySQL). */
+  /** Filled by the database (AUTO_INCREMENT / IDENTITY) / has a default (only reported for MySQL). */
   auto?: boolean;
   hasDefault?: boolean;
   /** Computed by the database: cannot be written. */
@@ -162,6 +162,8 @@ export interface ColumnInfo {
 /** What the grid checks before a save (see columnRules.ts). */
 export interface EditColumn {
   enum?: string[];
+  /** Filled by the database (AUTO_INCREMENT / IDENTITY). */
+  auto?: boolean;
   notNull?: boolean;
   unique?: boolean;
   /** NOT NULL, no default and not filled by the database. */

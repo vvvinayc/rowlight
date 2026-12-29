@@ -5,6 +5,7 @@ import type {
 } from '../shared/types';
 
 import type { MoveData, MoveSummary } from '../shared/moveFile';
+import type { ClaudeSetup } from '../shared/claudeShares';
 
 type P<T> = Promise<Result<T>>;
 
@@ -12,22 +13,6 @@ export interface ImportPreview {
   filePath: string;
   names: string[];
   encryptedPasswords: boolean;
-}
-
-export interface CodeStatus {
-  cliFound: boolean;
-  cliPath?: string;
-  installed: boolean;
-  serverName?: string;
-}
-
-export interface DesktopStatus {
-  /** Claude Desktop is installed on this PC. */
-  found: boolean;
-  /** Rowlight is in Claude Desktop's config for this connection. */
-  installed: boolean;
-  serverName?: string;
-  files: string[];
 }
 
 interface Api {
@@ -70,7 +55,8 @@ interface Api {
     useDatabase(id: string, tabId: string, db: string): P<void>;
   };
   edit: {
-    preview(id: string, changes: ChangeSet): P<string[]>;
+    /** 'insert': the Generate SQL layout, over several lines. */
+    preview(id: string, changes: ChangeSet, layout?: 'insert'): P<string[]>;
     save(id: string, tabId: string, changes: ChangeSet, stopOnWarning: boolean): P<SaveResult>;
   };
   mcp: {
@@ -78,12 +64,11 @@ interface Api {
     stop(id: string): P<void>;
     list(): P<McpShareInfo[]>;
     usage(): P<Record<string, ClaudeUsage>>;
-    desktopStatus(id: string): P<DesktopStatus>;
-    addDesktop(id: string): P<DesktopStatus>;
-    removeDesktop(id: string): P<DesktopStatus>;
-    codeStatus(id: string): P<CodeStatus>;
-    addCode(id: string): P<CodeStatus>;
-    removeCode(id: string): P<CodeStatus>;
+    /** Is Rowlight in Claude's settings? The id is only for "can Claude reach this connection". */
+    setup(id: string): P<ClaudeSetup>;
+    /** One entry for all connections, in every Claude app found; replaces the old ones. */
+    connectClaude(id: string): P<ClaudeSetup>;
+    disconnectClaude(id: string): P<ClaudeSetup>;
   };
   history: { get(id: string): P<HistoryEntry[]>; clear(id: string): P<void> };
   /** Encrypted (DPAPI) key/value store for tab text, saved queries and parameter values. */

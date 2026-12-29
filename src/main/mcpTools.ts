@@ -4,7 +4,7 @@
 export const ROW_CAP = 500;
 export const TIMEOUT_MS = 15_000;
 export const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-export const SERVER_VERSION = '0.3.0';
+export const SERVER_VERSION = '0.4.0';
 
 export const TOOLS = [
   {
@@ -40,6 +40,26 @@ export const TOOLS = [
     },
     annotations: { readOnlyHint: true },
   },
+];
+
+/** The tools of the one bridge for all connections: the same ones, with the connection to use. */
+export const TOOLS_FOR_ALL = [
+  {
+    name: 'list_connections',
+    description: 'List the database connections the user shares in Rowlight right now. Call this first.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  ...TOOLS.map((t) => ({
+    ...t,
+    inputSchema: {
+      ...t.inputSchema,
+      properties: {
+        connection: { type: 'string', description: 'Name of the connection, exactly as list_connections gives it. Needed when more than one is shared; do not guess between them.' },
+        ...t.inputSchema.properties,
+      },
+    },
+  })),
 ];
 
 export function pickProtocolVersion(asked: unknown): string {

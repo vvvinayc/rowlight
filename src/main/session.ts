@@ -5,7 +5,7 @@ import type { ChangeSet, ConnectionConfig, QueryRunResult, ResultSet, RowValues,
 import { AppFailure, toAppError } from './errors';
 import { openTunnel, type Tunnel } from './sshTunnel';
 import type { ColumnSource, Driver } from './drivers/driver';
-import { buildEditInfo, buildStatements, isPlainSelect, newRowKeys, previewStatements, selectByKeys, simpleSelectTable } from './editing';
+import { buildEditInfo, buildStatements, insertScript, isPlainSelect, newRowKeys, previewStatements, selectByKeys, simpleSelectTable } from './editing';
 import { createMysqlDriver } from './drivers/mysql';
 import { createMssqlDriver } from './drivers/mssql';
 import { applyMssqlRowcount, applyMysqlLimit, checkReadOnly, splitStatements } from './sqlSafety';
@@ -247,8 +247,8 @@ export class DbSession {
     }
   }
 
-  previewChanges(changes: ChangeSet): string[] {
-    return previewStatements(this.config.type, changes);
+  previewChanges(changes: ChangeSet, layout?: 'insert'): string[] {
+    return layout === 'insert' ? insertScript(this.config.type, changes) : previewStatements(this.config.type, changes);
   }
 
   /** Saves grid edits in one transaction on a separate connection of the tab. stopOnWarning: see applyStatements. */
