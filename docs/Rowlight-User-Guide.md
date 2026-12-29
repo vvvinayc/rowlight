@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.17.12. Rowlight is a SQL client for Windows, Mac and Linux for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.17.13. Rowlight is a SQL client for Windows, Mac and Linux for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -93,6 +93,14 @@ SSH key files are not in the file: copy them yourself and check their path in th
 
 ### Connect and disconnect
 **Connect** on a connection opens a query tab. **⏏** disconnects. **⟳** reloads the table list after schema changes. **✎** edits, **🗑** deletes (with its history). **✦** shares the connection with Claude, or stops sharing. The buttons show under the connection you clicked; right-click any connection for the same actions. Long names are shown in full, and hovering shows the name, folder, user and host.
+
+**You don't have to connect first.** On a tab that is not connected, the Run button says **Connect & Run**. It (or **Ctrl+Enter**) opens the connection and then runs the query.
+- While it says **Connecting…**, the **Stop** button calls the run off.
+- If connecting fails, you see why and nothing runs.
+- **PROD / DR with *Writes allowed*:** if the SQL can change data, Rowlight connects and then asks *Run this on …?* with the SQL shown. This is for every connection with `prod` or `dr` in its name, so also Preprod. A `SELECT` runs without a question.
+- The tab keeps the database you picked in it.
+- **If a connection drops while a query runs,** Rowlight does not start that query again by itself, because an `UPDATE` or `INSERT` may already have been saved. Check the data, then run it again if needed.
+- Rowlight never connects by itself when it starts or when you only open a tab. **Settings → Connect when you press Run** switches this off.
 
 ### Browsing
 Expand a connection to see databases → tables → columns. Click a table to open `SELECT * FROM table` in a new tab. The **ⓘ** next to a table shows its details (columns, keys, indexes). The search box at the top (**Search connections and tables…**) finds connections by name or folder (`dr` shows every DR connection), and tables in **all** databases of the connected ones. Folders open while you search.
@@ -387,6 +395,7 @@ Run the same query on two connections and see the differences.
   - safety warnings;
   - no `;` needed (blank line);
   - Ctrl+Enter runs the statement under the cursor;
+  - connect when you press Run;
   - `*` after columns means `alias.*`;
   - ask for `:name` values;
   - pasted list → IN list;

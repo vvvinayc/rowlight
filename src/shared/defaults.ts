@@ -9,7 +9,7 @@ export function defaultReadOnlyForName(name: string): boolean {
 export const DEFAULT_SELECT_LIMIT = 1000;
 
 /** Smart editor features (Settings → Smart features), all on by default. */
-export const SMART_KEYS = ['clauseAware', 'functions', 'snippets', 'history', 'didYouMean', 'safety', 'blankLineSplit', 'runAtCursor', 'fixStar', 'params', 'pasteList', 'saveChecks'] as const;
+export const SMART_KEYS = ['clauseAware', 'functions', 'snippets', 'history', 'didYouMean', 'safety', 'blankLineSplit', 'runAtCursor', 'autoConnect', 'fixStar', 'params', 'pasteList', 'saveChecks'] as const;
 export const SMART_LABELS: Record<(typeof SMART_KEYS)[number], [title: string, detail: string]> = {
   clauseAware: ['Clause-aware suggestions', 'Different suggestions after SELECT, WHERE, GROUP BY, ORDER BY'],
   functions: ['SQL functions with hints', 'COUNT, DATE_FORMAT, COALESCE… with how to use them'],
@@ -22,6 +22,7 @@ export const SMART_LABELS: Record<(typeof SMART_KEYS)[number], [title: string, d
   pasteList: ['Pasted list → IN list', "Paste a column of values after IN ( or = and it becomes ('a', 'b', 'c')"],
   params: ['Ask for :name values', 'where loan_id = :loan asks for the value when you run it'],
   saveChecks: ['Check grid changes when saving', 'Enum columns get a list; a save that MySQL would cut or blank is undone and explained'],
+  autoConnect: ['Connect when you press Run', 'A tab that is not connected shows Connect & Run. Off: connect on the left first'],
   runAtCursor: ['Ctrl+Enter runs the statement under the cursor', 'Ctrl+Shift+Enter runs the whole script. Off: Ctrl+Enter runs the whole script'],
 };
 export const DEFAULT_PORTS = { mysql: 3306, mssql: 1433 } as const;

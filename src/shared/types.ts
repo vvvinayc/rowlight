@@ -85,6 +85,8 @@ export interface Settings {
 }
 
 export interface SmartSettings {
+  /** Run on a tab that is not connected connects first. */
+  autoConnect: boolean;
   /** Suggestions that fit the clause (SELECT / WHERE / GROUP BY / ORDER BY …). */
   clauseAware: boolean;
   /** SQL functions with usage hints. */

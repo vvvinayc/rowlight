@@ -22,6 +22,8 @@ import { smart } from '../smart';
 import { mod } from '../platform';
 import { editorTheme } from '../theme';
 import { colorOf } from '../../shared/defaults';
+import { ConfirmDialog } from './Dialogs';
+import { liveQuestion, runButton } from '../../shared/connectRun';
 import { ResultsGrid } from './ResultsGrid';
 import { useResultEdits } from './useRowEdits';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -78,7 +80,10 @@ interface Props {
   /** All connections and the open sessions, for "⇄ Compare with …". */
   connections: ConnectionConfig[];
   sessions: Record<string, SessionInfo>;
-  onConnect(id: string): Promise<void>;
+  /** Null: not connected (the reason is already shown). */
+  onConnect(id: string): Promise<SessionInfo | null>;
+  /** This tab's connection is being opened. */
+  connecting: boolean;
   /** Rows a SELECT returns at first (the auto-LIMIT; 0 = all). Changed from the toolbar, applies everywhere. */
   rowLimit: number;
   onRowLimit(n: number): void;
@@ -108,7 +113,7 @@ function flashRange(editor: monaco.editor.IStandaloneCodeEditor, model: monaco.e
   setTimeout(() => deco.clear(), 700);
 }
 
-export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onToggleReadOnly, onRegister, onStatus, onHistoryChanged, onShare, shared, onTextChange, connections, sessions, onConnect, rowLimit, onRowLimit, onAutoTitle, onLinkSaved }: Props) {
+export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onToggleReadOnly, onRegister, onStatus, onHistoryChanged, onShare, shared, onTextChange, connections, sessions, onConnect, connecting, rowLimit, onRowLimit, onAutoTitle, onLinkSaved }: Props) {
   const textChangeRef = useRef(onTextChange);
   textChangeRef.current = onTextChange;
   const onStatusRef = useRef(onStatus);
@@ -202,6 +207,41 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   const newTabRef = useRef(onNewTab);
   newTabRef.current = onNewTab;
   const connected = !!session;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  /** Run is waiting for the connection; `off`: the user pressed Stop, so nothing runs. */
+  const waitRef = useRef<{ off: boolean } | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  /** Run opened this connection and nothing ran or was answered yet: the PROD / DR question is still due. */
+  const questionDue = useRef(false);
+  const aliveRef = useRef(true);
+  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);
+  const [ask, setAsk] = useState<{ title: string; text: string; okText: string; resolve(ok: boolean): void } | null>(null);
+  // A new connection starts in its default database: the one picked in this tab is set again before anything runs.
+  const dbLost = useRef(false);
+  useEffect(() => { if (!session) dbLost.current = true; }, [session]);
+  async function restoreDb(info = sessionRef.current) {
+    if (!dbLost.current || !info) return;
+    if (dbRef.current && dbRef.current !== info.currentDatabase) await unwrap(api.query.useDatabase(conn.id, tab.id, dbRef.current));
+    dbLost.current = false;
+  }
+  const button = runButton({ connected, connecting: connecting || waiting, running, auto: smart().autoConnect });
+  /** Connects for Run. False: do not run (failed, stopped, or the tab was closed). */
+  async function connectForRun(): Promise<boolean> {
+    const wait = { off: false };
+    waitRef.current = wait;
+    setWaiting(true);
+    try {
+      const info = await onConnect(conn.id);
+      if (wait.off && info) onStatus(`Connected to ${conn.name}. You pressed Stop, so the query did not run`);
+      if (wait.off || !aliveRef.current) return false;
+      if (!info) { onStatus(`Not connected to ${conn.name}: the query did not run`); return false; }
+      sessionRef.current = info;
+      return true;
+    } finally {
+      if (waitRef.current === wait) { waitRef.current = null; setWaiting(false); }
+    }
+  }
 
   // The DB dropdown lists the server's databases: load them as soon as the connection is open and
   // re-render when the list arrives (before, it only appeared after the first query).
@@ -228,6 +268,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
     if (!rs || !rs.sql || !rs.pageLimit || !pg?.hasMore || pg.loading || running) return;
     setPaging((p) => ({ ...p, [i]: { ...p[i], loading: true } }));
     try {
+      await restoreDb();
       const r = await unwrap(api.query.fetchMore(conn.id, tab.id, rs.sql, rs.setIndex ?? 0, rs.rows.length, rs.pageLimit));
       // Same result object (so the grid keeps sort / filters / scroll), new rows array (so React re-renders).
       rs.rows = rs.rows.concat(r.rows);
@@ -247,6 +288,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
     let more = true;
     let asked = false;
     try {
+      await restoreDb();
       while (more) {
         const r = await unwrap(api.query.fetchMore(conn.id, tab.id, rs.sql, rs.setIndex ?? 0, rs.rows.length, 10000));
         rs.rows = rs.rows.concat(r.rows);
@@ -431,8 +473,8 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
    */
   async function run(rerunSql?: string, mode: RunMode = 'cursor') {
     const editor = editorRef.current;
-    if (!editor || running) return;
-    if (!connected) { setError('Not connected. Connect the connection in the sidebar first.'); return; }
+    if (!editor || running || waitRef.current) return;
+    if (!connected && !smart().autoConnect) { setError('Not connected. Connect the connection in the sidebar first.'); return; }
     if (pendingCount && !window.confirm(`Discard ${pendingCount} unsaved change(s) and run the query?`)) return;
     const model = editor.getModel()!;
     const sel = editor.getSelection();
@@ -448,10 +490,21 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
       flashRange(editor, model, r.start, r.end);
     } else sql = model.getValue();
     if (!sql.trim()) return;
+    // The SQL is fixed now: typing while it connects does not change what runs.
+    const opened = !connected;
+    if (opened) questionDue.current = true;
+    if (opened && !(await connectForRun())) return;
+    // A question must not open in a tab that is no longer visible.
+    const away = () => {
+      if (!opened || activeRef.current) return false;
+      onStatus(`Connected to ${conn.name}. “${tab.title}” did not run: it has a question first, press Run there`);
+      return true;
+    };
     // "where loan_id = :loan": ask for the values first.
     if (smart().params) {
       const names = findParams(sql);
       if (names.length) {
+        if (away()) return;
         const values = await askParams(names, sql);
         editor.focus();
         if (!values) return;
@@ -465,16 +518,27 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
       const r = fixBareStars(sql);
       if (r.fixes.length) { sql = r.sql; starNote = ` · * sent as ${r.fixes[0].replacement}`; }
     }
-    if (!readOnly && smart().safety) {
-      const risky = statementsWithoutWhere(sql, conn.type);
-      if (risky.length && !window.confirm(risky[0] + '\n\nRun it anyway?')) return;
+    const ro = sessionRef.current?.readOnly ?? readOnly;
+    const risky = !ro && smart().safety ? statementsWithoutWhere(sql, conn.type) : [];
+    const question = questionDue.current ? liveQuestion(conn.name, ro, sql, conn.type, risky[0]) : null;
+    if (question) {
+      if (away()) return;
+      const ok = await new Promise<boolean>((resolve) => setAsk({ ...question, resolve }));
+      questionDue.current = false;
+      editor.focus();
+      if (!ok) { onStatus(`Connected to ${conn.name}. Nothing was run`); return; }
+    } else if (risky.length) {
+      if (away()) return;
+      if (!window.confirm(risky[0] + '\n\nRun it anyway?')) return;
     }
+    questionDue.current = false;
     setResultsOpen(true); // running always shows the results
     setRunning(true);
     setError(null);
     setNotice(null);
     setFix(null);
     try {
+      await restoreDb();
       const r = await unwrap(api.query.run(conn.id, tab.id, sql));
       setResult(r);
       resultAt.current = Date.now();
@@ -550,7 +614,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
     }
     if (conn.type === 'mysql' && smart().fixStar) sql = fixBareStars(sql).sql;
     rememberCompare(conn.id, otherId);
-    if (!sessions[otherId]) { onStatus(`Connecting to ${other.name}…`); await onConnect(otherId); }
+    if (!sessions[otherId]) { onStatus(`Connecting to ${other.name}…`); if (!(await onConnect(otherId))) return; }
     compareSessions.current.add(otherId);
     const useDb = db ? (conn.type === 'mysql' ? 'USE `' + db.replace(/`/g, '``') + '`;\n' : 'USE [' + db.replace(/]/g, ']]') + '];\n') : '';
     const runOn = async (id: string, tabId: string, text: string): Promise<{ table?: { columns: string[]; rows: unknown[][] }; limited?: boolean; error?: string }> => {
@@ -566,6 +630,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
     setRunning(true); setError(null); setFix(null); setResultsOpen(true);
     const t0 = performance.now();
     try {
+      await restoreDb();
       const [ra, rb] = await Promise.all([runOn(conn.id, tab.id, sql), runOn(otherId, tab.id + '~cmp', useDb + sql)]);
       const data: CompareData = {
         aName: conn.name, bName: other.name, sql, a: ra.table ?? null, b: rb.table ?? null,
@@ -650,6 +715,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
     const targets = (result?.results ?? []).filter((x) => x === saved || (sameTable(x) && !editsOf(x).pending.length));
     for (const old of targets) {
       if (!old.sql || !isReadOnlyQuery(old.sql)) { if (old === saved) return null; continue; }
+      await restoreDb();
       const r = await unwrap(api.query.run(conn.id, tab.id, old.sql));
       const failed = r.messages.find((m) => m.error)?.error;
       if (failed) throw new Error(failed.message);
@@ -707,6 +773,13 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   const previewSql = (cs: import('../../shared/types').ChangeSet, layout?: 'insert') => unwrap(api.edit.preview(conn.id, cs, layout));
 
   async function cancel() {
+    if (waitRef.current) {
+      waitRef.current.off = true;
+      waitRef.current = null;
+      setWaiting(false);
+      onStatus(`Stopped: the query will not run on ${conn.name}`);
+      return;
+    }
     await api.query.cancel(conn.id, tab.id);
     onStatus('Cancelling…');
   }
@@ -714,6 +787,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
   async function changeDb(next: string) {
     try {
       await unwrap(api.query.useDatabase(conn.id, tab.id, next));
+      dbLost.current = false;
       setDb(next);
       metaCache.tables(conn.id, next).catch(() => {});
     } catch (e) {
@@ -812,15 +886,17 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
       {picker && <ComparePicker self={conn} connections={connections} connected={sessions}
         onClose={() => { setPicker(false); editorRef.current?.focus(); }}
         onPick={(id) => { setPicker(false); runCompareRef.current(id); }} />}
+      {ask && <ConfirmDialog title={ask.title} text={ask.text} okText={ask.okText} danger
+        onOk={() => { setAsk(null); ask.resolve(true); }} onCancel={() => { setAsk(null); ask.resolve(false); }} />}
       {paramAsk && <ParamsDialog names={paramAsk.names} textNames={paramAsk.textNames} onDone={(v) => { paramAsk.resolve(v); setParamAsk(null); }} />}
       <div className={'toolbar' + (colorOf(conn) ? ' colored' : '')}
         style={{ ['--conn-color' as string]: colorOf(conn) } as React.CSSProperties}>
-        <button className="primary" onClick={() => run()} disabled={running || !connected}
-          title={smart().runAtCursor ? 'Run the selection, or the statement under the cursor (Ctrl+Enter)' : 'Run the selection, or the whole script (Ctrl+Enter)'}><Icon name="play" /><span>Run</span></button>
+        <button className="primary" onClick={() => run()} disabled={button.disabled}
+          title={(connected ? '' : `Not connected. Connects to ${conn.name} first.\n`) + (smart().runAtCursor ? 'Run the selection, or the statement under the cursor (Ctrl+Enter)' : 'Run the selection, or the whole script (Ctrl+Enter)')}><Icon name="play" /><span>{button.label}</span></button>
         {smart().runAtCursor && (
-          <button className="icon-btn" onClick={() => run(undefined, 'script')} disabled={running || !connected} title="Run the whole script (Ctrl+Shift+Enter)"><Icon name="runAll" /></button>
+          <button className="icon-btn" onClick={() => run(undefined, 'script')} disabled={button.disabled} title="Run the whole script (Ctrl+Shift+Enter)"><Icon name="runAll" /></button>
         )}
-        <button className="icon-btn" onClick={cancel} disabled={!running} title="Cancel the running query"><Icon name="stop" /></button>
+        <button className="icon-btn" onClick={cancel} disabled={!running && !waiting} title="Cancel the running query"><Icon name="stop" /></button>
         <label className="limit-select" title="How many rows a SELECT returns at first (more load when you scroll, or with “All rows”). Applies to every tab.">Rows
           <select value={rowLimit} onChange={(e) => {
             const n = Number(e.target.value);
@@ -863,7 +939,7 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
         {shared && <button className="share-btn on" onClick={onShare} title="Shared with Claude (read-only, local only). Click to manage."><Icon name="sparkle" /><span>Shared</span></button>}
         <span className="menu-anchor right">
           <MenuButton className="icon-btn" title="More actions" items={[
-            { label: 'Run the whole script', hint: 'Ctrl+Shift+Enter', icon: 'runAll', disabled: running || !connected, onClick: () => run(undefined, 'script') },
+            { label: 'Run the whole script', hint: 'Ctrl+Shift+Enter', icon: 'runAll', disabled: button.disabled, onClick: () => run(undefined, 'script') },
             { label: 'Format', hint: 'Ctrl+Shift+F', icon: 'wand', onClick: () => doFormatRef.current() },
             { label: 'Save this query…', icon: 'starEmpty', onClick: () => saveQueryRef.current() },
             { label: 'Compare with another connection…', icon: 'compare', disabled: running || !connected, onClick: () => setPicker(true) },

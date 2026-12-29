@@ -25,7 +25,7 @@ import { Icon, MenuButton, type MenuItem } from './components/Icon';
 import { getPrivate, setPrivate } from './privateStore';
 import { autoFolder } from '../shared/folders';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
-import { invalidateUsage, setSmartSettings } from './smart';
+import { invalidateUsage, setSmartSettings, smart } from './smart';
 import { ConfirmDialog, PasswordPrompt, SettingsDialog, SshPromptDialog, type PromptNeeds } from './components/Dialogs';
 import { SshProfilesDialog } from './components/SshProfilesDialog';
 import { UpdateBar } from './components/UpdateBar';
@@ -65,7 +65,7 @@ export function App() {
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [editing, setEditing] = useState<ConnectionConfig | 'new' | null>(null);
   const [newFolder, setNewFolder] = useState<string | undefined>(undefined);
-  const [pwPrompt, setPwPrompt] = useState<{ conn: ConnectionConfig; needs: PromptNeeds; quiet?: boolean; then?: () => void } | null>(null);
+  const [pwPrompt, setPwPrompt] = useState<{ conn: ConnectionConfig; needs: PromptNeeds; quiet?: boolean; then?: () => void; done(info: SessionInfo | null): void } | null>(null);
   const [profiles, setProfiles] = useState<SshProfile[]>([]);
   const [profilesDialog, setProfilesDialog] = useState<{ selectId?: string } | null>(null);
   const reloadProfiles = useCallback(async () => { setProfiles(await unwrap(api.ssh.profiles())); }, []);
@@ -131,7 +131,9 @@ export function App() {
     const offClosed = api.on('session:closed', ({ connectionId, reason }) => {
       setSessions((s) => { const n = { ...s }; delete n[connectionId]; return n; });
       metaCache.clear(connectionId);
-      setAlert({ title: 'Connection lost', text: `${reason}\n\nClick “Connect” in the sidebar to reconnect.` });
+      setAlert({ title: 'Connection lost', text: `${reason}\n\n${smart().autoConnect
+        ? 'Run connects again. A query that was running is not started again by itself: it may have changed data already, so check before you run it again.'
+        : 'Click “Connect” in the sidebar to reconnect.'}` });
     });
     return () => { offPrompt(); offClosed(); offMcp(); offHist(); };
   }, [reloadConnections]);
@@ -400,12 +402,15 @@ export function App() {
   }, []);
 
   // ---------- connect / disconnect ----------
-  const connectingNow = useRef(new Set<string>());
+  const connectingNow = useRef(new Map<string, Promise<SessionInfo | null>>());
   /** quiet: connect in the background (for ⇄ Compare): no new tab, the current tab stays in front.
    *  then: runs once connected (also when a password had to be asked first). */
-  async function connect(id: string, secrets?: Secrets, quiet = false, then?: () => void) {
+  /** Resolves when the connection is open, or with null: it failed (already shown) or the password was not given. */
+  async function connect(id: string, secrets?: Secrets, quiet = false, then?: () => void): Promise<SessionInfo | null> {
     const conn = connById(id);
-    if (!conn || connectingNow.current.has(id)) return;
+    if (!conn) return null;
+    const busy = connectingNow.current.get(id);
+    if (busy) return busy;
     if (!secrets) {
       // Ask only for what is not saved: the DB password (connection setting) and/or the SSH secret
       // (the SSH profile's setting when the connection uses a profile).
@@ -415,9 +420,15 @@ export function App() {
         db: conn.askPassword,
         ssh: sshAsk ? { auth: profile?.auth ?? conn.ssh.auth, user: profile?.user ?? conn.ssh.user, host: profile?.host ?? conn.ssh.host, profileName: profile?.name } : null,
       };
-      if (needs.db || needs.ssh) { setPwPrompt({ conn, needs, quiet, then }); return; }
+      if (needs.db || needs.ssh) return new Promise((done) => setPwPrompt({ conn, needs, quiet, then, done }));
     }
-    connectingNow.current.add(id);
+    const opening = openSession(conn, secrets, quiet, then);
+    connectingNow.current.set(id, opening);
+    try { return await opening; } finally { connectingNow.current.delete(id); }
+  }
+
+  async function openSession(conn: ConnectionConfig, secrets: Secrets | undefined, quiet: boolean, then?: () => void): Promise<SessionInfo | null> {
+    const id = conn.id;
     setConnecting((c) => ({ ...c, [id]: true }));
     setStatus(`Connecting to ${conn.name}…`);
     try {
@@ -428,13 +439,14 @@ export function App() {
       await reloadConnections(); // host key fingerprint may have been stored
       if (!quiet && !tabs.some((t) => t.connId === id)) openTab(id);
       then?.();
+      return info;
     } catch (e) {
       const kind = e instanceof ApiError ? e.error.kind : 'unknown';
       const detail = e instanceof ApiError && e.error.detail && e.error.detail !== e.error.message ? `\n\nDetails: ${e.error.detail}` : '';
       setAlert({ title: ERROR_TITLES[kind] ?? 'Connection failed', text: errorText(e) + detail });
       setStatus('Connection failed');
+      return null;
     } finally {
-      connectingNow.current.delete(id);
       setConnecting((c) => ({ ...c, [id]: false }));
     }
   }
@@ -714,6 +726,7 @@ export function App() {
                   connections={connections}
                   sessions={sessions}
                   onConnect={(id) => connect(id, undefined, true)}
+                  connecting={!!connecting[t.connId]}
                   onAutoTitle={(table) => autoTitle(t.id, table)}
                   onLinkSaved={(savedId, name) => { setTabs((list) => list.map((x) => (x.id === t.id ? { ...x, savedId, title: x.filePath ? x.title : name, named: x.filePath ? x.named : 'user' } : x))); setTimeout(persistTabs, 0); }}
                   rowLimit={settings.selectLimit}
@@ -794,8 +807,8 @@ export function App() {
           onClose={() => setShowClaude(false)} />
       )}
       {pwPrompt && (
-        <PasswordPrompt conn={pwPrompt.conn} needs={pwPrompt.needs} onCancel={() => setPwPrompt(null)}
-          onSubmit={(s) => { const id = pwPrompt.conn.id; const { quiet, then } = pwPrompt; setPwPrompt(null); connect(id, s, !!quiet, then); }} />
+        <PasswordPrompt conn={pwPrompt.conn} needs={pwPrompt.needs} onCancel={() => { setPwPrompt(null); pwPrompt.done(null); }}
+          onSubmit={(s) => { const id = pwPrompt.conn.id; const { quiet, then, done } = pwPrompt; setPwPrompt(null); connect(id, s, !!quiet, then).then(done); }} />
       )}
       {sshPrompts[0] && (
         <SshPromptDialog key={sshPrompts[0].requestId} req={sshPrompts[0]} onAnswer={(a) => {

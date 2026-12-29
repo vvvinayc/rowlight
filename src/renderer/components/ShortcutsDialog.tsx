@@ -38,6 +38,7 @@ const GROUPS: { title: string; items: [keys: string, what: string, how?: string]
     title: 'Running queries',
     items: [
       ['Ctrl+Enter', 'Run the selection, or the statement under the cursor (it flashes). Setting off: the whole script', "Put the cursor anywhere inside a query: only that query runs. Queries are separated by ; or by an empty line. Select text to run just that."],
+      ['Connect & Run', 'Run on a tab that is not connected: connects first, then runs', "Ctrl+Enter does the same. Stop while it connects: nothing runs. On a PROD / DR connection with writes allowed, SQL that can change data asks first. If a connection drops during a query, the query is never started again by itself. Settings → Connect when you press Run switches it off."],
       ['Rows ▾ (toolbar)', 'How many rows a SELECT returns at first: 100 … 5000 or All (applies to every tab)', "After a limited result: ↓ more loads the next page, All rows loads the rest (asks after 100,000)."],
       ['Ctrl+Shift+Enter', 'Run the whole script (also the ▶▶ Script button)', "Every query in the tab runs, one after the other; each result gets its own tab."],
       ['Ctrl+P', 'Saved queries: find one by typing a few words (also the ★ Saved button)', "Save a query with ☆ Save in the tab (or right-click → Save this query). Ctrl+P, type a few words of the name, SQL, connection or folder; Enter opens it in a new tab, Ctrl+Enter opens and runs it. ✎ Edit changes the name and the SQL."],
