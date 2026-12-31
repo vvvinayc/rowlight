@@ -1,10 +1,11 @@
 // MCP tool definitions shared by the Rowlight share server (mcpServer.ts) and the
 // Claude Desktop bridge (src/bridge/bridge.ts). No Electron / Node imports here.
 
+import { DEFAULT_CLAUDE_LIMIT, limitText } from '../shared/claudeLimit';
+
 export const ROW_CAP = 500;
-export const TIMEOUT_MS = 15_000;
 export const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-export const SERVER_VERSION = '0.4.0';
+export const SERVER_VERSION = '0.5.0';
 
 export const TOOLS = [
   {
@@ -29,7 +30,8 @@ export const TOOLS = [
   {
     name: 'query',
     description: `Run a READ-ONLY SQL query (SELECT / SHOW / DESCRIBE / EXPLAIN). Writes and DDL are rejected. ` +
-      `At most ${ROW_CAP} rows are returned and the query is cancelled after ${TIMEOUT_MS / 1000} seconds; add LIMIT / WHERE for big tables.`,
+      `At most ${ROW_CAP} rows are returned and the query is cancelled after the time limit the user set in Rowlight (${limitText(DEFAULT_CLAUDE_LIMIT)} unless changed). ` +
+      `Often this is a live database: filter on indexed columns and keep date ranges small.`,
     inputSchema: {
       type: 'object',
       properties: {

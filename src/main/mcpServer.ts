@@ -6,7 +6,7 @@
 // - Host header must be 127.0.0.1/localhost (DNS-rebinding protection); browser Origins are refused
 // - every query goes through the read-only checker AND (MySQL) a READ ONLY session, whatever the
 //   connection's own read-only setting
-// - row cap 500, timeout 15 s, every query logged in the app's history (source "ai")
+// - row cap 500, a time limit (Settings), every query logged in the app's history (source "ai")
 
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -15,7 +15,8 @@ import type { McpShareInfo } from '../shared/types';
 import type { DbSession } from './session';
 import { AI_TAB_PREFIX } from './drivers/driver';
 import { toAppError } from './errors';
-import { mcpServerName, pickProtocolVersion, ROW_CAP, SERVER_VERSION, TIMEOUT_MS, TOOLS } from './mcpTools';
+import { mcpServerName, pickProtocolVersion, ROW_CAP, SERVER_VERSION, TOOLS } from './mcpTools';
+import { limited, limitText, type Limited } from '../shared/claudeLimit';
 
 const MAX_BODY = 1_000_000;
 
@@ -33,7 +34,12 @@ export class McpShare {
   private tabId = AI_TAB_PREFIX + crypto.randomUUID();
   info?: McpShareInfo;
 
-  constructor(private session: DbSession, private onActivity: (tool: string, ok: boolean) => void) {}
+  private runs = 0;
+  private current?: Limited<string>;
+
+  /** `limit`: seconds, read for every call, so a change in Settings counts at once. `onRunning`: info.running changed. */
+  constructor(private session: DbSession, private onActivity: (tool: string, ok: boolean) => void,
+    private limit: () => number, private onRunning: () => void) {}
 
   async start(): Promise<McpShareInfo> {
     this.server = http.createServer((req, res) => {
@@ -60,7 +66,13 @@ export class McpShare {
     return this.info;
   }
 
+  /** The user stopped the query shown as running. */
+  stopQuery(id: number): void {
+    if (this.info?.running?.id === id) this.current?.stop('The user stopped this query in Rowlight. Do not run it again without asking them.');
+  }
+
   async stop(): Promise<void> {
+    this.current?.stop('Sharing was stopped in Rowlight.');
     this.server?.close();
     this.server?.closeAllConnections?.();
     this.server = undefined;
@@ -94,6 +106,9 @@ export class McpShare {
       return this.send(res, 405, { error: 'only POST is supported' });
     }
 
+    // Claude gave up or was stopped: nobody reads the answer, so the query must not go on in the database.
+    const gone = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) gone.abort(); });
     const raw = await readBody(req);
     let msg: JsonRpcRequest | JsonRpcRequest[];
     try {
@@ -102,14 +117,14 @@ export class McpShare {
       return this.send(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
     }
     const batch = Array.isArray(msg) ? msg : [msg];
-    const replies = (await Promise.all(batch.map((m) => this.dispatch(m)))).filter(Boolean);
+    const replies = (await Promise.all(batch.map((m) => this.dispatch(m, gone.signal)))).filter(Boolean);
     if (replies.length === 0) return this.send(res, 202); // only notifications
     this.send(res, 200, Array.isArray(msg) ? replies : replies[0]);
   }
 
   // ---------- JSON-RPC ----------
 
-  private async dispatch(m: JsonRpcRequest): Promise<unknown | null> {
+  private async dispatch(m: JsonRpcRequest, gone: AbortSignal): Promise<unknown | null> {
     const isNotification = m.id === undefined || m.id === null;
     const ok = (result: unknown) => ({ jsonrpc: '2.0', id: m.id, result });
     const fail = (code: number, message: string) => ({ jsonrpc: '2.0', id: m.id ?? null, error: { code, message } });
@@ -127,7 +142,7 @@ export class McpShare {
           instructions:
             `Read-only access to the ${c.type === 'mysql' ? 'MySQL' : 'SQL Server'} connection "${c.name}"` +
             (c.database ? ` (default database: ${c.database})` : '') +
-            `. Use list_tables and describe_table before writing queries. Max ${ROW_CAP} rows per query, ${TIMEOUT_MS / 1000}s timeout.`,
+            `. Use list_tables and describe_table before writing queries. Max ${ROW_CAP} rows per query, time limit ${limitText(this.limit())}.`,
         });
       }
       case 'ping':
@@ -135,7 +150,7 @@ export class McpShare {
       case 'tools/list':
         return ok({ tools: TOOLS });
       case 'tools/call':
-        return ok(await this.callTool(String(m.params?.name ?? ''), m.params?.arguments ?? {}));
+        return ok(await this.callTool(String(m.params?.name ?? ''), m.params?.arguments ?? {}, gone));
       case 'resources/list':
         return ok({ resources: [] });
       case 'prompts/list':
@@ -145,18 +160,27 @@ export class McpShare {
     }
   }
 
-  private async callTool(name: string, args: Record<string, unknown>) {
+  private async callTool(name: string, args: Record<string, unknown>, gone: AbortSignal) {
     const text = (t: string, isError = false) => ({ content: [{ type: 'text', text: t }], isError });
     let done = false;
     try {
       // The timer starts when the tool actually runs; the next call waits until the DB call has
-      // really finished (after a timeout we cancel it, which ends it quickly).
-      let inner: Promise<string> | undefined;
-      const work = this.queue.then(() => {
-        inner = this.runTool(name, args);
-        return withTimeout(inner, TIMEOUT_MS, () => this.session.cancel(this.tabId));
+      // really finished (when it is stopped we cancel it, which ends it quickly).
+      let call: Limited<string> | undefined;
+      const work = this.queue.then(async () => {
+        if (gone.aborted) throw new Error('Cancelled before it started.');
+        call = limited((stopped) => this.runTool(name, args, stopped), this.limit() * 1000, () => this.session.cancel(this.tabId));
+        this.current = call;
+        const leave = () => call!.stop('Claude stopped waiting for this query.');
+        gone.addEventListener('abort', leave);
+        if (name === 'query') this.setRunning({ id: ++this.runs, sql: String(args.sql ?? '').slice(0, 2000), since: Date.now() });
+        try { return await call.result; } finally {
+          gone.removeEventListener('abort', leave);
+          this.current = undefined;
+          if (name === 'query') this.setRunning(undefined);
+        }
       });
-      this.queue = work.catch(() => {}).then(() => inner?.catch(() => {}));
+      this.queue = work.catch(() => {}).then(() => call?.ended);
       const out = text(await work);
       done = true;
       return out;
@@ -168,7 +192,12 @@ export class McpShare {
     }
   }
 
-  private async runTool(name: string, args: Record<string, unknown>): Promise<string> {
+  private setRunning(r: McpShareInfo['running']) {
+    if (this.info) this.info.running = r;
+    this.onRunning();
+  }
+
+  private async runTool(name: string, args: Record<string, unknown>, stopped: () => boolean): Promise<string> {
     const s = this.session;
     const db = typeof args.database === 'string' && args.database ? args.database : s.config.database;
     switch (name) {
@@ -189,6 +218,7 @@ export class McpShare {
         const sql = String(args.sql ?? '');
         if (!sql.trim()) throw new Error('"sql" is required');
         if (typeof args.database === 'string' && args.database) await s.driver.useDatabase(this.tabId, args.database);
+        if (stopped()) throw new Error('Stopped.');
         const r = await s.run(this.tabId, sql, ROW_CAP, { source: 'ai', forceReadOnly: true });
         const err = r.messages.find((m) => m.error)?.error;
         if (err) throw new Error(err.message);
@@ -220,19 +250,4 @@ function readBody(req: http.IncomingMessage): Promise<string> {
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
-}
-
-async function withTimeout<T>(p: Promise<T>, ms: number, onTimeout: () => unknown): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      onTimeout();
-      reject(new Error(`Query timed out after ${ms / 1000}s and was cancelled. Add a LIMIT or a more selective WHERE.`));
-    }, ms);
-  });
-  try {
-    return await Promise.race([p, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
 }

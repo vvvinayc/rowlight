@@ -216,11 +216,12 @@ function registerIpc() {
     const existing = shares.get(id);
     if (existing?.info) return existing.info;
     claudeUsage(); // loads the counts (first time: from the history) before this share adds to them
+    const changed = () => win?.webContents.send('mcp:changed', { connectionId: id });
     const share = new McpShare(session(id), (tool, ok) => {
       addClaudeUse(id, tool, ok);
       win?.webContents.send('history:changed', { connectionId: id });
-      win?.webContents.send('mcp:changed', { connectionId: id });
-    });
+      changed();
+    }, () => store.getSettings().claudeLimit!, changed);
     const info = await share.start();
     shares.set(id, share);
     publishShare(id, { url: info.url, token: info.token, name: session(id).config.name }); // for the bridge Claude starts
@@ -230,6 +231,7 @@ function registerIpc() {
   handle('mcp:connectClaude', (id: string) => connectClaude(id));
   handle('mcp:disconnectClaude', (id: string) => disconnectClaude(id));
   handle('mcp:stop', (id: string) => stopShare(id));
+  handle('mcp:stopQuery', (id: string, run: number) => shares.get(id)?.stopQuery(run));
   handle('mcp:usage', () => claudeUsage());
   handle('mcp:list', () => [...shares.values()].map((s) => s.info!).filter(Boolean));
 

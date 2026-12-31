@@ -11,6 +11,8 @@ import { Sidebar } from './components/Sidebar';
 import { TabBar } from './components/TabBar';
 import { copyText, setCopySettings } from './clipboard';
 import { ClaudeUsageDialog } from './components/ClaudeUsageDialog';
+import { ClaudeRunning } from './components/ClaudeRunning';
+import { cleanClaudeLimit } from '../shared/claudeLimit';
 import { addClosed, forConnections, readClosed, type ClosedTab } from '../shared/closedTabs';
 import { tabsToOpen, type MoveData } from '../shared/moveFile';
 import { importSaved, listSaved } from './savedQueries';
@@ -767,6 +769,7 @@ export function App() {
             <span className="status-item" title="Rows a SELECT returns at first (Rows ▾ in the toolbar)">Rows {settings.selectLimit ? settings.selectLimit.toLocaleString() : 'all'}</span>
           </>;
         })()}
+        <ClaudeRunning shares={shares} nameOf={(id) => connById(id)?.name ?? '?'} />
         <button className={'status-item status-claude' + (Object.keys(shares).length ? ' on' : '')} onClick={() => setShowClaude(true)}
           title={(Object.keys(shares).length ? 'Shared with Claude: ' + Object.keys(shares).map((id) => `${connById(id)?.name ?? '?'} (${shares[id].queries} requests)`).join(', ') : 'Nothing is shared with Claude') + '\nClick: switch sharing on / off, and see how much Claude used each connection'}>
           <Icon name="sparkle" /> {Object.keys(shares).length ? `${Object.keys(shares).length} shared · ${Object.values(shares).reduce((n, s) => n + s.queries, 0)} requests` : 'Not shared'}
@@ -820,6 +823,7 @@ export function App() {
         <ShareDialog
           conn={connById(shareFor)!}
           info={shares[shareFor]}
+          limit={cleanClaudeLimit(settings.claudeLimit)}
           onClose={() => setShareFor(null)}
           onStart={() => startShare(shareFor)}
           onStop={() => stopShare(shareFor)}

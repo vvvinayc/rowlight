@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { ConnectionConfig, HistoryEntry, Secrets, Settings, SmartSettings, SshProfile } from '../shared/types';
 import { DEFAULT_SELECT_LIMIT, SMART_KEYS } from '../shared/defaults';
+import { cleanClaudeLimit } from '../shared/claudeLimit';
 
 interface StoredConnection extends Omit<ConnectionConfig, 'hasSaved'> {
   /** base64 of safeStorage.encryptString(...) */
@@ -353,6 +354,7 @@ export function getSettings(): Settings {
     tabGroups: s.tabGroups !== false,
     copyTable: s.copyTable !== false,
     keepClosedTabs: s.keepClosedTabs !== false,
+    claudeLimit: cleanClaudeLimit(s.claudeLimit),
     smart: cleanSmart(s.smart),
   };
 }
@@ -377,6 +379,7 @@ export function saveSettings(s: Partial<Settings>): Settings {
     tabGroups: s.tabGroups === undefined ? cur.tabGroups : s.tabGroups !== false,
     copyTable: s.copyTable === undefined ? cur.copyTable : s.copyTable !== false,
     keepClosedTabs: s.keepClosedTabs === undefined ? cur.keepClosedTabs : s.keepClosedTabs !== false,
+    claudeLimit: cleanClaudeLimit(s.claudeLimit, cur.claudeLimit),
     smart: s.smart === undefined ? cur.smart : cleanSmart(s.smart),
   };
   writeJson(settingsFile(), clean);

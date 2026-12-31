@@ -80,6 +80,8 @@ export interface Settings {
   copyTable?: boolean;
   /** Keep the SQL of closed tabs, so Ctrl+Shift+T brings them back. Default on. */
   keepClosedTabs?: boolean;
+  /** Seconds one query of Claude may run (one of CLAUDE_LIMITS). */
+  claudeLimit?: number;
   /** Offline editor helpers; each can be switched off (Settings → Smart features). Missing = on. */
   smart?: Partial<SmartSettings>;
 }
@@ -241,6 +243,8 @@ export interface McpShareInfo {
   command: string;
   startedAt: number;
   queries: number;
+  /** The query Claude runs right now. */
+  running?: { id: number; sql: string; since: number };
 }
 
 /** What Claude did on one connection (counts only; the SQL is in the history). */

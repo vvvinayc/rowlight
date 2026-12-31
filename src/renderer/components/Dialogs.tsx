@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import type { ConnectionConfig, Secrets, Settings, SshPromptRequest, UpdateMode, UpdateStatus, SmartSettings } from '../../shared/types';
 import { SMART_KEYS, SMART_LABELS } from '../../shared/defaults';
+import { CLAUDE_LIMITS, cleanClaudeLimit, limitText } from '../../shared/claudeLimit';
 import { smartFrom } from '../smart';
 import { api, unwrap } from '../api';
 import { isWindows } from '../platform';
@@ -83,6 +84,7 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
   const [tabGroups, setTabGroups] = useState(settings.tabGroups !== false);
   const [copyTable, setCopyTable] = useState(settings.copyTable !== false);
   const [keepClosed, setKeepClosed] = useState(settings.keepClosedTabs !== false);
+  const [claudeLimit, setClaudeLimit] = useState(cleanClaudeLimit(settings.claudeLimit));
   const [smartOn, setSmartOn] = useState<SmartSettings>(() => smartFrom(settings));
   const allOff = SMART_KEYS.every((k) => !smartOn[k]);
   const setAll = (v: boolean) => setSmartOn(Object.fromEntries(SMART_KEYS.map((k) => [k, v])) as unknown as SmartSettings);
@@ -100,7 +102,7 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
   }[upd.state];
   return (
     <div className="modal-backdrop">
-      <form className="modal" onSubmit={(e) => { e.preventDefault(); onSave({ selectLimit: Number(limit) || 0, autoUpdate: mode, tabGroups, copyTable, keepClosedTabs: keepClosed, smart: smartOn }); }}>
+      <form className="modal" onSubmit={(e) => { e.preventDefault(); onSave({ selectLimit: Number(limit) || 0, autoUpdate: mode, tabGroups, copyTable, keepClosedTabs: keepClosed, claudeLimit, smart: smartOn }); }}>
         <h3>Settings</h3>
         <div className="form">
           <label>Theme
@@ -125,6 +127,11 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onCancel }:
           <label className="check" title="Off: the SQL of a closed tab is gone, and the kept ones are deleted now">
             <input type="checkbox" checked={keepClosed} onChange={(e) => setKeepClosed(e.target.checked)} />
             <span>Keep closed tabs for a while <span className="muted small">— Ctrl+Shift+T brings back the last 20</span></span>
+          </label>
+          <label title="A longer one is cancelled in the database. Your own queries have no limit.">Time limit for Claude's queries
+            <select value={claudeLimit} onChange={(e) => setClaudeLimit(Number(e.target.value))}>
+              {CLAUDE_LIMITS.map((s) => <option key={s} value={s}>{limitText(s)}</option>)}
+            </select>
           </label>
           <label>Updates {version && <span className="muted">(installed: {version})</span>}
             <select value={mode} onChange={(e) => setMode(e.target.value as UpdateMode)}>

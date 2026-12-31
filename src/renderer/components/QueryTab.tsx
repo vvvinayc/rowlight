@@ -349,7 +349,9 @@ export function QueryTab({ tab, active, conn, session, onNewTab, onOpenSql, onTo
       wordWrap: 'off',
       tabSize: 2,
       renderLineHighlight: 'line',
-      suggest: { showWords: false },
+      // snippetsPrevent…: must be given. Left out, Monaco takes it as true here (it uses the default of another option),
+      // and nothing is suggested while the values of a picked function, CONCAT(a, b), are typed.
+      suggest: { showWords: false, snippetsPreventQuickSuggestions: false },
       quickSuggestions: { other: true, comments: false, strings: false },
       // Like SSMS: Alt+drag selects a box (type once, every line gets it); Ctrl+Click adds another cursor.
       multiCursorModifier: 'ctrlCmd',

@@ -63,6 +63,8 @@ interface Api {
     start(id: string): P<McpShareInfo>;
     stop(id: string): P<void>;
     list(): P<McpShareInfo[]>;
+    /** Stops the query Claude runs now (McpShareInfo.running.id). */
+    stopQuery(id: string, run: number): P<void>;
     usage(): P<Record<string, ClaudeUsage>>;
     /** Is Rowlight in Claude's settings? The id is only for "can Claude reach this connection". */
     setup(id: string): P<ClaudeSetup>;

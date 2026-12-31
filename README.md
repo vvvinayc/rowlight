@@ -25,7 +25,7 @@ features of a desktop SQL client, plus guard rails so a stray `DELETE` never rea
 - **Clear errors.** "Wrong SSH password", "wrong DB password", "bastion can't reach the DB" and "host unreachable"
   each get their own message, instead of one vague "connection failed".
 - **AI without the risk.** Share a connection with Claude in one click. Claude is **always read-only** (even when you
-  allow writes), gets at most 500 rows, is stopped after 15 s, and every AI query is logged.
+  allow writes), gets at most 500 rows, is stopped after a time limit you choose, and every AI query is logged.
 
 ## Features
 
@@ -164,7 +164,7 @@ Tools: `list_connections`, `list_tables`, `describe_table`, `query`. With severa
 - The Claude config entry starts one tiny local bridge for all connections and **contains no password or token**. The bridge reads the
   current share address from Rowlight's data folder.
 - Claude is **always read-only** (statement checks, plus a `READ ONLY` session on MySQL), gets max **500 rows**, and
-  queries are cancelled after **15 s**.
+  queries are cancelled after the time limit in Settings (15 s to **5 minutes**). A running one shows in the status bar with a **Stop** button.
 - Every AI query, including blocked and timed-out ones, appears in **History** marked **AI**.
 - Sharing stops when you click *Stop*, disconnect, or close Rowlight.
 

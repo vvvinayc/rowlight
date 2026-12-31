@@ -7,16 +7,19 @@ import type { ClaudeSetup } from '../../shared/claudeShares';
 import { api, errorText, unwrap } from '../api';
 import { CopyButton } from './CopyButton';
 import { defaultReadOnlyForName } from '../../shared/defaults';
+import { limitText } from '../../shared/claudeLimit';
 
 interface Props {
   conn: ConnectionConfig;
   info?: McpShareInfo;
+  /** Seconds a query of Claude may run (Settings). */
+  limit: number;
   onStart(): Promise<void>;
   onStop(): Promise<void>;
   onClose(): void;
 }
 
-export function ShareDialog({ conn, info, onStart, onStop, onClose }: Props) {
+export function ShareDialog({ conn, info, limit, onStart, onStop, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [setup, setSetup] = useState<ClaudeSetup | null>(null);
@@ -143,7 +146,7 @@ export function ShareDialog({ conn, info, onStart, onStop, onClose }: Props) {
         </div>
 
         <ul className="share-facts small">
-          <li><b>Always read-only</b> for Claude (even if writes are allowed in your tabs) · max <b>500 rows</b> · <b>15 s</b> timeout.</li>
+          <li><b>Always read-only</b> for Claude (even if writes are allowed in your tabs) · max <b>500 rows</b> · <b>{limitText(limit)}</b> per query (Settings).</li>
           <li>Every AI query is logged in History, marked “AI”. Sharing stops when you click Stop, disconnect, or close Rowlight.</li>
           <li>Claude in Chrome / claude.ai in a browser cannot reach Rowlight (it runs in the cloud). Use the desktop app.</li>
         </ul>

@@ -5,6 +5,7 @@ import type { ClaudeUsage, ConnectionConfig, McpShareInfo, SessionInfo } from '.
 import { api, unwrap } from '../api';
 import { colorOf } from '../../shared/defaults';
 import { CopyButton } from './CopyButton';
+import { ClaudeRunning } from './ClaudeRunning';
 
 interface Props {
   connections: ConnectionConfig[];
@@ -50,6 +51,7 @@ export function ClaudeUsageDialog({ connections, sessions, shares, connecting, v
           <div><b>{sum((u) => u.queries).toLocaleString()}</b><span>queries in total</span></div>
           <div><b>{sum((u) => u.failed).toLocaleString()}</b><span>failed</span></div>
         </div>
+        <ClaudeRunning detailed shares={shares} nameOf={(id) => connections.find((c) => c.id === id)?.name ?? '?'} />
         {connections.length === 0 ? <p className="muted">No connections yet. Add one first, then switch on sharing here.</p> : (
           <div className="usage-scroll"><table className="usage-table">
             <thead><tr><th>Connection</th><th>Shared</th><th className="n">Today</th><th className="n">Total</th><th className="n" title="Table lists and column look-ups">Look-ups</th><th className="n">Failed</th><th>Last used</th><th /></tr></thead>

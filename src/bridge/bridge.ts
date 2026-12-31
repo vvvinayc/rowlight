@@ -12,6 +12,7 @@
 // stdout is reserved for JSON-RPC messages; diagnostics go to stderr (Claude Desktop logs it).
 
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pickProtocolVersion, SERVER_VERSION, TOOLS, TOOLS_FOR_ALL } from '../main/mcpTools';
@@ -40,7 +41,27 @@ function currentShares(): Record<string, ShareEntry> {
   }
 }
 
-async function forward(msg: any): Promise<unknown> {
+/** Calls that wait for Rowlight, by request id: "cancelled" from Claude ends them. */
+const waiting = new Map<unknown, AbortController>();
+
+/** No time limit here: Rowlight has one (Settings), and calls can wait behind another query. (fetch gives up after 5 minutes.)
+ *  When Rowlight closes, the connection breaks and this fails at once. */
+function post(url: string, token: string, body: string, signal: AbortSignal): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(url, { method: 'POST', signal, agent: false,
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + token, 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+/** Null: Claude cancelled the call and expects no answer. */
+async function forward(msg: any): Promise<unknown | null> {
   const reply = (text: string, isError: boolean) => ({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text }], isError } });
   const toolError = (text: string) => reply(text, true);
   const shares = currentShares();
@@ -57,29 +78,30 @@ async function forward(msg: any): Promise<unknown> {
     msg = { ...msg, params: { ...msg.params, arguments: toolArgs } };
   }
   if (!share) return toolError(notSharing);
+  const stop = new AbortController();
+  waiting.set(msg.id, stop);
   try {
-    const res = await fetch(share.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + share.token },
-      body: JSON.stringify(msg),
-      signal: AbortSignal.timeout(60_000),
-    });
+    const res = await post(share.url, share.token, JSON.stringify(msg), stop.signal);
     if (res.status === 401) return toolError(notSharing); // sharing was restarted with a new token
-    const text = await res.text();
+    const text = res.text;
     if (!text) return toolError(`Rowlight returned HTTP ${res.status}`);
     const answer = JSON.parse(text);
     // Always say where the answer comes from, so a result is never taken for another database.
     if (forAll && Array.isArray(answer?.result?.content)) answer.result.content.push({ type: 'text', text: `(Connection: ${share.name})` });
     return answer;
   } catch {
+    if (stop.signal.aborted) return null;
     return toolError(notSharing); // Rowlight closed or sharing stopped
+  } finally {
+    waiting.delete(msg.id);
   }
 }
 
 async function handle(msg: any) {
   if (!msg || typeof msg !== 'object' || typeof msg.method !== 'string') return;
   const isRequest = msg.id !== undefined && msg.id !== null;
-  if (!isRequest) return; // notifications (initialized, cancelled …)
+  if (msg.method === 'notifications/cancelled') waiting.get(msg.params?.requestId)?.abort();
+  if (!isRequest) return; // notifications
   const ok = (result: unknown) => send({ jsonrpc: '2.0', id: msg.id, result });
   switch (msg.method) {
     case 'initialize':
@@ -100,8 +122,10 @@ async function handle(msg: any) {
       return ok({ resources: [] });
     case 'prompts/list':
       return ok({ prompts: [] });
-    case 'tools/call':
-      return send(await forward(msg));
+    case 'tools/call': {
+      const answer = await forward(msg);
+      return answer ? send(answer) : undefined;
+    }
     default:
       return send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
   }

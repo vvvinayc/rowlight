@@ -27,7 +27,7 @@ export function cleanMoveData(v: any): MoveData {
   const s = v?.settings && typeof v.settings === 'object' && !Array.isArray(v.settings) ? v.settings : {};
   const settings: Partial<Settings> = {};
   // Zoom stays as it is here: the screen is another one.
-  for (const k of ['selectLimit', 'autoUpdate', 'tabGroups', 'copyTable', 'keepClosedTabs', 'smart'] as const) if (s[k] !== undefined && s[k] !== null) (settings as any)[k] = s[k];
+  for (const k of ['selectLimit', 'autoUpdate', 'tabGroups', 'copyTable', 'keepClosedTabs', 'claudeLimit', 'smart'] as const) if (s[k] !== undefined && s[k] !== null) (settings as any)[k] = s[k];
   return {
     saved: list(v?.saved)
       .filter((q) => typeof q?.name === 'string' && q.name.trim() && typeof q.sql === 'string' && q.sql.trim())

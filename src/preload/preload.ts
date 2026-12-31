@@ -60,6 +60,7 @@ const api = {
     start: (id: string) => call('mcp:start', id),
     stop: (id: string) => call('mcp:stop', id),
     list: () => call('mcp:list'),
+    stopQuery: (id: string, run: number) => call('mcp:stopQuery', id, run),
     usage: () => call('mcp:usage'),
     setup: (id: string) => call('mcp:setup', id),
     connectClaude: (id: string) => call('mcp:connectClaude', id),

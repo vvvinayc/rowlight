@@ -1,6 +1,6 @@
 # Rowlight User Guide
 
-Version 0.17.13. Rowlight is a SQL client for Windows, Mac and Linux for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
+Version 0.17.14. Rowlight is a SQL client for Windows, Mac and Linux for **MySQL** and **SQL Server**, with SSH tunnels, a fast results grid, smart offline suggestions and safety for production databases.
 
 Press **F1** in the app at any time for the full keyboard shortcut list with short how-to notes and a search box.
 
@@ -172,7 +172,7 @@ Suggestions work offline (no AI) and appear as you type, or with **Ctrl+Space**.
 - **Columns after `alias.`:** the columns of that table, most used first.
 - **Clause-aware:** different suggestions after `SELECT`, `WHERE`, `GROUP BY` ("all non-aggregated columns"), `ORDER BY` (your `SELECT` aliases), `SET`.
 - **JOIN … ON:** join conditions you wrote before (`la.id = lads.loan_id · you used this 12×`), foreign keys, and naming conventions.
-- **Functions** with how to use them (`DATE_FORMAT`, `COALESCE`, `TIMESTAMPDIFF`…), and **snippets**: type `sel`, `cnt`, `dup`, `grp`, `top`, `month`, `miss` and press Tab.
+- **Functions** with how to use them (`DATE_FORMAT`, `COALESCE`, `TIMESTAMPDIFF`…), and **snippets**: type `sel`, `cnt`, `dup`, `grp`, `top`, `month`, `miss` and press Tab. After you pick a function, column names are suggested for each of its values: `CONCAT(first, second)`.
 - Only the statement under the cursor counts, so aliases of other queries in the tab don't get mixed in.
 - **Wrong alias warning:** `la.account_number` in a statement that has no `la` gets a warning underline (usually an alias copied from another query).
 - **Did you mean…?** An error like `Unknown column 'custmer_id'` offers `customer_id`; one click fixes and runs again.
@@ -374,6 +374,10 @@ Run the same query on two connections and see the differences.
 - **Step 2:** click **✦** on the connection (left panel) to start sharing; click it again to stop. The first time, this opens the setup of step 1. **⋮ → Share with Claude** in the toolbar opens the full dialog.
 - **Claude activity:** click **✦** in the status bar (or ☰ Menu → Claude activity). It shows how many connections are shared now and, per connection, Claude's queries today and in total, table look-ups, failed queries and the last use. All your connections are listed, each with an on/off switch. Switching on **connects first** when needed, in the background without a new tab; switching off only stops sharing, the connection stays open. The **copy** button next to a name copies the exact name, to tell Claude which connection to use (also: right-click a connection on the left → *Copy name*). **Queries** opens the history with only the queries Claude ran.
   - With several connections shared, Claude has to name the one it wants, and every answer says which connection it came from. A name that is not shared is refused, never replaced by another one.
+  - **How long a query of Claude may run:** 5 minutes. **Settings → Time limit for Claude's queries** offers 15 s, 30 s, 1, 2 or 5 minutes; a change counts from the next query. A query over the limit is cancelled in the database. Your own queries have no limit. The Claude desktop app may stop waiting earlier than Rowlight; Rowlight cannot change that.
+  - **While Claude runs a query** for more than 2 seconds, the status bar shows the connection, the time and a **Stop** button. The Claude activity window also shows the SQL. Stop cancels the query in the database and tells Claude not to run it again without asking you.
+  - When Claude is closed or cancels its request, or you stop sharing, the running query is cancelled in the database too.
+  - One query runs at a time per connection; the next one waits. Long queries are better on DR than on Production.
   - The small number next to ✦ on a connection counts Claude's requests (queries and look-ups) since you started sharing.
   - The totals start with the Claude queries still in your history.
 - Local only (127.0.0.1), a new secret token each time, read-only on the server too.
@@ -385,6 +389,7 @@ Run the same query on two connections and see the differences.
 - **Connections above the tabs** (on by default).
 - **Copy cells as a table with borders** (on by default).
 - **Keep closed tabs for a while** (on by default).
+- **Time limit for Claude's queries** (5 minutes at first).
 - **Updates:** automatic or manual, **Check for updates now**.
 - **Smart features** (each can be switched off; **All off** switches all of them off):
   - clause-aware suggestions;
